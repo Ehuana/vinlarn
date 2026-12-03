@@ -20,7 +20,7 @@ A mobile-first, bilingual (Khmer `km` + English `en`) web utility allowing Cambo
   - Clean / Pass: `#15803D` (bg `#F0FDF4`, border `#BBF7D0`)
   - Salvage / Danger: `#B91C1C` (bg `#FEF2F2`, border `#FECACA`)
   - Caution / Warning: `#B45309` (bg `#FFFBEB`, border `#FDE68A`)
-- **Mobile-First Frame:** Constrain main app shell to `max-width: 480px` centered on desktop screens so it behaves like a native mobile utility.
+- **Responsive Layout (all screens):** The layout adapts to the screen via CSS media queries, not a fixed phone frame: one column on phones, a wider ~760px column on tablets (≥700px), and two columns inside a ~1140px container on desktops/laptops (≥1024px). Checkout stays one focused column on every size. Light mode only.
 
 ## 3. Khmer & English Typography Standards
 - **Fonts (Google Fonts):** `Kantumruy Pro` (Khmer), `Inter` (English UI), and `JetBrains Mono` (17-character VINs, dates, odometer numbers).

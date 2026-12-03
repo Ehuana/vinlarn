@@ -5,9 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>VinLarn — ឆែកប្រវត្តិរថយន្តនាំចូលពីអាមេរិក</title>
 <meta name="description" content="Check US vehicle history by VIN before you buy in Cambodia. Title brands, salvage and flood damage, odometer rollback, and auction photos." />
-<meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)" />
-<meta name="theme-color" content="#111A2B" media="(prefers-color-scheme: dark)" />
-<meta name="color-scheme" content="light dark" />
+<meta name="theme-color" content="#FFFFFF" />
+<meta name="color-scheme" content="light only" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Kantumruy+Pro:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -28,25 +27,29 @@
           <span class="brand-sub" data-i18n="brand.short"></span>
         </span>
       </div>
-      <div class="lang-toggle" role="group" aria-label="Language">
-        <span class="lang-thumb" aria-hidden="true"></span>
+      <div class="lang-toggle" role="group" aria-label="Language / ភាសា">
         <button type="button" class="lang-btn is-active" data-lang-btn="km" aria-pressed="true">ខ្មែរ</button>
-        <button type="button" class="lang-btn" data-lang-btn="en" aria-pressed="false">EN</button>
+        <button type="button" class="lang-btn" data-lang-btn="en" aria-pressed="false">English</button>
       </div>
     </div>
 
-    <ol class="stepper" id="progress" aria-label="Progress">
-      <li class="step is-active"><span class="step-bar"></span><span class="step-label" data-i18n="step.1"></span></li>
-      <li class="step"><span class="step-bar"></span><span class="step-label" data-i18n="step.2"></span></li>
-      <li class="step"><span class="step-bar"></span><span class="step-label" data-i18n="step.3"></span></li>
-      <li class="step"><span class="step-bar"></span><span class="step-label" data-i18n="step.4"></span></li>
-    </ol>
+    <div class="progress-wrap">
+      <p class="step-text" id="step-text"></p>
+      <ol class="stepper" id="progress" aria-hidden="true">
+        <li class="step is-active"><span class="step-bar"></span></li>
+        <li class="step"><span class="step-bar"></span></li>
+        <li class="step"><span class="step-bar"></span></li>
+        <li class="step"><span class="step-bar"></span></li>
+      </ol>
+    </div>
   </header>
 
   <main class="app-main">
 
     <!-- ══ 1 · SEARCH ══ -->
     <section class="panel" id="panel-search" data-step="1">
+     <div class="split split-search">
+      <div class="split-main">
       <div class="panel-head">
         <h1 class="h1" data-i18n="search.title"></h1>
         <p class="lede" data-i18n="search.subtitle"></p>
@@ -66,49 +69,54 @@
             spellcheck="false"
             maxlength="24"
             enterkeyhint="search"
-            aria-describedby="vin-msg vin-hint"
+            aria-describedby="vin-status vin-msg"
             data-i18n-ph="search.placeholder"
           />
-          <button type="button" class="icon-btn" id="vin-clear" data-i18n-aria="action.clear" hidden></button>
-          <button type="button" class="icon-btn" id="vin-paste" data-i18n-aria="action.paste"></button>
+          <button type="button" class="field-btn" id="vin-clear" hidden></button>
+          <button type="button" class="field-btn" id="vin-paste"></button>
         </div>
 
-        <div class="vin-plate" id="vin-plate" aria-hidden="true">
-          <div class="vin-group" data-g="wmi"><div class="vin-cells"></div><span class="vin-group-label" data-i18n="vin.group.wmi"></span></div>
-          <div class="vin-group" data-g="vds"><div class="vin-cells"></div><span class="vin-group-label" data-i18n="vin.group.vds"></span></div>
-          <div class="vin-group" data-g="check"><div class="vin-cells"></div><span class="vin-group-label" data-i18n="vin.group.check"></span></div>
-          <div class="vin-group" data-g="vis"><div class="vin-cells"></div><span class="vin-group-label" data-i18n="vin.group.vis"></span></div>
-        </div>
-
-        <div class="vin-meta">
-          <span class="vin-hint" id="vin-hint"></span>
-          <span class="vin-count mono" id="vin-count">0/17</span>
-        </div>
+        <p class="vin-status" id="vin-status" aria-live="polite"></p>
         <p class="form-msg" id="vin-msg" role="alert" aria-live="assertive"></p>
+
         <button class="btn btn-primary" type="submit" id="vin-submit">
           <span class="spinner" aria-hidden="true"></span>
           <span class="btn-label" data-i18n="search.button"></span>
         </button>
-      </form>
 
-      <div class="block" id="examples-block" hidden>
-        <p class="section-label"><span data-i18n="search.examples"></span><span class="aside" data-i18n="search.examplesAside"></span></p>
-        <div class="chips" id="example-chips"></div>
+        <details class="help">
+          <summary><span data-icon-slot="help"></span><span data-i18n="search.help.title"></span></summary>
+          <ol class="help-list">
+            <li data-i18n="search.help.1"></li>
+            <li data-i18n="search.help.2"></li>
+            <li data-i18n="search.help.3"></li>
+          </ol>
+        </details>
+      </form>
       </div>
 
-      <div class="card card-flush block" id="recent-card" hidden>
-        <div class="card-head">
-          <p class="card-title" data-i18n="search.recent"></p>
+      <div class="split-side">
+      <section class="block" id="examples-block" hidden>
+        <h2 class="h2" data-i18n="search.examples"></h2>
+        <p class="h2-sub" data-i18n="search.examplesAside"></p>
+        <ul class="list-card" id="example-chips"></ul>
+      </section>
+
+      <section class="block" id="recent-card" hidden>
+        <div class="h2-row">
+          <h2 class="h2" data-i18n="search.recent"></h2>
           <button class="link-btn" type="button" id="clear-recent" data-i18n="search.clearRecent"></button>
         </div>
-        <ul class="recent-list" id="recent-list"></ul>
-      </div>
+        <ul class="list-card" id="recent-list"></ul>
+      </section>
 
       <ul class="trust" id="trust-list">
         <li data-icon="database"><span data-i18n="trust.1"></span></li>
         <li data-icon="eyeOff"><span data-i18n="trust.2"></span></li>
         <li data-icon="receipt"><span data-i18n="trust.3"></span></li>
       </ul>
+      </div>
+     </div>
     </section>
 
     <!-- ══ 2 · PREVIEW ══ -->
@@ -117,17 +125,17 @@
         <h1 class="h1" data-i18n="preview.title"></h1>
       </div>
 
+     <div class="split split-preview">
+      <div class="split-main">
       <div class="card" id="preview-vehicle"></div>
 
-      <div class="card card-flush" id="preview-records">
-        <div class="card-head">
-          <p class="card-title" data-i18n="preview.records"></p>
-          <span class="count-badge mono" id="preview-count">0</span>
-        </div>
-        <ul class="locked-grid" id="preview-locked"></ul>
-        <p class="locked-hint" id="preview-locked-hint"></p>
+      <section class="card">
+        <h2 class="h2" data-i18n="preview.questions"></h2>
+        <ul class="q-list" id="preview-locked"></ul>
+      </section>
       </div>
 
+      <div class="split-side">
       <div class="card price-card">
         <div class="price-row">
           <div>
@@ -136,16 +144,17 @@
           </div>
           <span class="pill pill-neutral" data-i18n="preview.oneTime"></span>
         </div>
-        <ul class="includes" id="preview-includes"></ul>
         <button class="btn btn-primary" type="button" id="go-checkout">
           <span class="spinner" aria-hidden="true"></span>
-          <span class="btn-label" data-i18n="preview.pay"></span>
+          <span class="btn-label" id="go-checkout-label"></span>
         </button>
         <div class="notice" id="checkout-notice" role="status" aria-live="polite" hidden><span data-i18n="preview.liveNotice"></span></div>
         <p class="fineprint" id="preview-fineprint"></p>
       </div>
 
       <button class="btn btn-ghost" type="button" data-back="search" data-i18n="preview.back"></button>
+      </div>
+     </div>
     </section>
 
     <!-- ══ 3 · CHECKOUT ══ -->
@@ -156,25 +165,19 @@
 
       <div class="card pay-card">
         <div class="pay-head">
-          <div>
-            <p class="pay-amount" id="pay-usd">—</p>
-            <p class="pay-khr" id="pay-khr"></p>
-          </div>
-          <span class="pill pill-neutral" id="pay-mode-pill">KHQR</span>
+          <p class="pay-amount" id="pay-usd">—</p>
+          <p class="pay-khr" id="pay-khr"></p>
+          <span class="pill pill-neutral" id="pay-mode-pill" hidden>DEMO</span>
         </div>
 
         <div class="qr-frame" id="qr-frame">
           <div class="qr-code" id="qr-code" aria-hidden="true"></div>
           <div class="qr-done" id="qr-done" hidden></div>
-          <span class="qr-badge">KHQR</span>
         </div>
 
         <div class="timebar" id="timebar">
+          <p class="timebar-text"><span data-i18n="checkout.validFor"></span> <strong class="mono" id="pay-timer">10:00</strong></p>
           <div class="timebar-track"><div class="timebar-fill" id="timebar-fill"></div></div>
-          <div class="timebar-meta">
-            <span data-i18n="checkout.expires"></span>
-            <span class="mono" id="pay-timer">10:00</span>
-          </div>
         </div>
 
         <div class="pay-status" id="pay-status" role="status" aria-live="polite">
@@ -182,14 +185,11 @@
           <span id="pay-status-text"></span>
         </div>
 
-        <p class="pay-scan" id="pay-scan" data-i18n="checkout.scan"></p>
-
-        <div class="pay-rows">
-          <div class="pay-row">
-            <span data-i18n="checkout.ref"></span>
-            <span class="pay-row-v"><span class="mono" id="pay-ref">—</span><button type="button" class="icon-btn" id="copy-ref" data-i18n-aria="action.copy"></button></span>
-          </div>
-        </div>
+        <ol class="how-to" id="pay-scan">
+          <li><span class="how-n">1</span><span data-i18n="checkout.step.1"></span></li>
+          <li><span class="how-n">2</span><span data-i18n="checkout.step.2"></span></li>
+          <li><span class="how-n">3</span><span data-i18n="checkout.step.3"></span></li>
+        </ol>
 
         <div class="pay-actions">
           <button class="btn btn-primary" type="button" id="pay-done">
@@ -198,11 +198,16 @@
           </button>
           <button class="btn btn-secondary" type="button" id="save-qr"></button>
           <p class="save-hint" id="save-hint" data-i18n="checkout.saveHint"></p>
-          <button class="btn btn-ghost" type="button" data-back="preview" data-i18n="checkout.cancel"></button>
+        </div>
+
+        <div class="ref-row">
+          <span data-i18n="checkout.ref"></span>
+          <span class="ref-v"><span class="mono" id="pay-ref">—</span><button type="button" class="icon-btn" id="copy-ref" data-i18n-aria="action.copy"></button></span>
         </div>
       </div>
 
       <p class="demo-note" id="checkout-demo-note" data-i18n="checkout.demo" hidden></p>
+      <button class="btn btn-ghost" type="button" data-back="preview" data-i18n="checkout.cancel"></button>
     </section>
 
     <!-- ══ 4 · REPORT ══ -->
@@ -218,7 +223,7 @@
 </div>
 
 <noscript>
-  <p style="padding:24px;font-family:sans-serif">VinLarn requires JavaScript to run.</p>
+  <p style="padding:24px;font-family:sans-serif;font-size:18px">VinLarn ត្រូវការ JavaScript ដើម្បីដំណើរការ។ / VinLarn needs JavaScript to run.</p>
 </noscript>
 
 <script type="module" src="js/app.js"></script>

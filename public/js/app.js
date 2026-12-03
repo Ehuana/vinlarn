@@ -17,7 +17,7 @@ import {
   devConfirm
 } from "./api.js";
 import { renderQrSvg } from "./qr.js";
-import { icon, SEVERITY_ICON, FLAG_ICON } from "./icons.js";
+import { icon, SEVERITY_ICON } from "./icons.js";
 import { haptic, toast, transition, copyText, readClipboard, replayClass, downloadSvgAsPng } from "./ui.js";
 
 /* ── constants ──────────────────────────── */
@@ -30,7 +30,6 @@ const MAX_UNLOCKED = 20;
 const POLL_INTERVAL_MS = 3000;
 const SKELETON_DELAY_MS = 350;
 const LOW_TIME_S = 120;
-const VIN_GROUPS = [["wmi", 0, 3], ["vds", 3, 8], ["check", 8, 9], ["vis", 9, 17]];
 
 const state = {
   step: 1,
@@ -70,6 +69,25 @@ const num = (n) => Number(n).toLocaleString("en-US");
 const khr = (n) => num(n) + " ៛";
 const has = (v) => v !== null && v !== undefined && v !== "";
 const compact = (n) => (n >= 1000 ? Math.round(n / 1000) + "k" : String(n));
+const KM_DIGITS = "០១២៣៤៥៦៧៨៩";
+/** Small counts read in the user's own numerals (Khmer digits in km). */
+const localNum = (n) => (getLang() === "km" ? String(n).replace(/\d/g, (d) => KM_DIGITS[d]) : String(n));
+/** Miles → kilometres, rounded (to 10 or 100) so it reads as an estimate. */
+const kmFrom = (mi) => {
+  const km = Number(mi) * 1.609344;
+  return km < 1000 ? Math.round(km / 10) * 10 : Math.round(km / 100) * 100;
+};
+const milesText = (mi) => `${num(mi)} ${t("unit.mi")}`;
+const kmText = (mi) => `≈ ${num(kmFrom(mi))} ${t("unit.km")}`;
+
+/** "2019-03-14" → "14 March 2019" with Khmer month names in km. Parsed by hand: no timezone shift. */
+function friendlyDate(value) {
+  if (!value) return "—";
+  const m = /^(\d{4})-(\d{2})(?:-(\d{2}))?/.exec(String(value));
+  if (!m) return String(value);
+  const mon = t("months").split(",")[Number(m[2]) - 1] || m[2];
+  return m[3] ? `${Number(m[3])} ${mon} ${m[1]}` : `${mon} ${m[1]}`;
+}
 
 /* ── storage & migration ────────────────── */
 
@@ -266,63 +284,48 @@ function goTo(step) {
       else el.removeAttribute("aria-current");
     });
 
+    renderStepText();
     if (from !== step) window.scrollTo(0, 0);
   });
 }
 
-/* ── search screen ──────────────────────── */
-
-function buildPlate() {
-  VIN_GROUPS.forEach(([g, a, b]) => {
-    const cells = $(`.vin-group[data-g="${g}"] .vin-cells`);
-    cells.innerHTML = Array.from({ length: b - a }, (_, i) => `<span class="vin-cell" data-i="${a + i}"></span>`).join("");
-  });
+function renderStepText() {
+  const n = state.step;
+  $("#step-text").textContent = tf("step.of", { n: localNum(n), name: t(`step.${n}`) });
 }
+
+/* ── search screen ──────────────────────── */
 
 function updateVinUi() {
   const vin = normalizeVin($("#vin-input").value);
   const len = vin.length;
-  const cells = $$(".vin-cell");
-
-  cells.forEach((cell, i) => {
-    const ch = vin[i] || "";
-    if (cell.textContent !== ch) {
-      cell.textContent = ch;
-      cell.classList.toggle("is-filled", !!ch);
-      if (ch && i === len - 1 && len > state.prevVinLen) replayClass(cell, "is-pop");
-    }
-  });
-
-  const plate = $("#vin-plate");
   const field = $("#vin-field");
-  const hint = $("#vin-hint");
-  const count = $("#vin-count");
-  const result = len === 17 ? validateVin(vin) : null;
+  const status = $("#vin-status");
+  const result = len >= 17 ? validateVin(vin) : null;
 
-  plate.classList.toggle("is-ok", !!result?.ok);
-  plate.classList.toggle("is-bad", !!result && !result.ok);
-  field.classList.toggle("is-valid", !!result?.ok);
+  field.classList.toggle("is-valid", !!result?.ok && !state.vinErrorKey);
   if (!state.vinErrorKey) field.classList.toggle("is-invalid", !!result && !result.ok);
-
-  count.textContent = `${len}/17`;
-  count.classList.toggle("is-ok", !!result?.ok);
 
   // Live decode from the VIN itself: maker from WMI, year from position 10.
   const wmi = len >= 3 ? decodeWmi(vin) : null;
   const year = len >= 10 ? decodeYear(vin) : null;
-  const decoded = [year, wmi?.make, wmi?.country].filter(Boolean).join(" · ");
+  const decoded = [year, wmi?.make].filter(Boolean).join(" ");
 
-  hint.className = "vin-hint";
-  if (result && result.ok) {
-    hint.classList.add("is-ok");
-    hint.innerHTML = icon("check", "ico-sm") + `<span>${esc(decoded || t("vin.checkOk"))}</span>`;
-  } else if (result && result.reason === "checkdigit") {
-    hint.classList.add("is-bad");
-    hint.innerHTML = icon("alert", "ico-sm") + `<span>${esc(t("vin.checkBad"))}</span>`;
-  } else if (decoded) {
-    hint.innerHTML = `<span>${esc(decoded)}</span>`;
+  status.className = "vin-status";
+  if (result?.ok && state.vinErrorKey) {
+    // The server rejected a well-formed VIN: the red message below says why; don't also say "correct".
+    status.innerHTML = "";
+  } else if (result?.ok) {
+    status.classList.add("is-ok");
+    status.innerHTML = icon("check", "ico-sm") + `<span>${esc(t("vin.ok"))}${decoded ? " · " + esc(decoded) : ""}</span>`;
+  } else if (result) {
+    status.classList.add("is-bad");
+    const key = result.reason === "checkdigit" ? "vin.checkBad" : `search.err.${result.reason}`;
+    status.innerHTML = icon("alert", "ico-sm") + `<span>${esc(t(key))}</span>`;
+  } else if (len > 0) {
+    status.innerHTML = `<span>${esc(tf("vin.typed", { n: localNum(len) }))}</span>`;
   } else {
-    hint.innerHTML = `<span>${esc(t("search.hint"))}</span>`;
+    status.innerHTML = `<span>${esc(t("search.hint"))}</span>`;
   }
 
   $("#vin-clear").hidden = len === 0;
@@ -332,8 +335,18 @@ function updateVinUi() {
   state.prevVinLen = len;
 }
 
-// Kept for callers that predate the anatomy strip.
-const updateVinCount = updateVinUi;
+function rowButton({ vin, name, pill }) {
+  return `<li>
+    <button class="row-btn" type="button" data-vin="${esc(vin)}">
+      <span class="row-main">
+        <span class="row-name">${esc(name || vin)}</span>
+        <span class="row-vin">${esc(vin)}</span>
+      </span>
+      ${pill || ""}
+      ${icon("chevron", "ico-sm")}
+    </button>
+  </li>`;
+}
 
 function renderExamples() {
   const block = $("#examples-block");
@@ -345,39 +358,27 @@ function renderExamples() {
   const lang = getLang();
   $("#example-chips").innerHTML = EXAMPLE_VINS.map((ex) => {
     const [name, tag] = String(ex.label[lang] ?? ex.label.en).split(" · ");
-    return `<button class="chip" type="button" data-vin="${esc(ex.vin)}">
-      <span class="chip-top"><span class="chip-vin">${esc(ex.vin)}</span><span class="dot is-${esc(ex.tone || "unknown")}" aria-hidden="true"></span></span>
-      <span class="chip-name">${esc(name)}</span>
-      ${tag ? `<span class="pill pill-${esc(ex.tone || "neutral")}">${esc(tag)}</span>` : ""}
-    </button>`;
+    const tone = ex.tone || "neutral";
+    return rowButton({ vin: ex.vin, name, pill: tag ? `<span class="pill pill-${esc(tone)}">${esc(tag)}</span>` : "" });
   }).join("");
 }
 
 function renderRecent() {
   const card = $("#recent-card");
-  const list = $("#recent-list");
   const recent = getRecent();
-
   if (!recent.length) {
     card.hidden = true;
     return;
   }
-
   card.hidden = false;
-  list.innerHTML = recent
-    .map((r) => {
-      const unlocked = !!findUnlocked(r.vin);
-      return `<li>
-        <button class="recent-item" type="button" data-vin="${esc(r.vin)}">
-          <span class="recent-main">
-            <span class="recent-name">${esc(r.name || r.vin)}</span>
-            <span class="recent-vin">${esc(r.vin)}</span>
-          </span>
-          ${unlocked ? `<span class="pill pill-pass">${icon("unlock", "ico-sm")}${esc(t("recent.unlocked"))}</span>` : ""}
-          ${icon("chevron", "ico-sm")}
-        </button>
-      </li>`;
-    })
+  $("#recent-list").innerHTML = recent
+    .map((r) =>
+      rowButton({
+        vin: r.vin,
+        name: r.name,
+        pill: findUnlocked(r.vin) ? `<span class="pill pill-pass">${esc(t("recent.unlocked"))}</span>` : ""
+      })
+    )
     .join("");
 }
 
@@ -397,9 +398,11 @@ function setVinErrorKey(key, vars = {}) {
     msg.innerHTML = "";
     input.setAttribute("aria-invalid", "false");
     field.classList.remove("is-invalid");
+    updateVinUi();
     return;
   }
   msg.innerHTML = icon("alert", "ico-sm") + `<span>${esc(vinErrorText())}</span>`;
+  updateVinUi();
   input.setAttribute("aria-invalid", "true");
   field.classList.add("is-invalid");
   replayClass(field, "shake");
@@ -417,23 +420,22 @@ function renderPreviewSkeleton() {
   $("#preview-vehicle").innerHTML = `<div class="veh" aria-busy="true">
     <span class="skel skel-title"></span>
     <span class="skel skel-line" style="width:45%"></span>
-    <div class="spec-grid">${'<span class="skel skel-spec"></span>'.repeat(6)}</div>
+    <div class="spec-grid">${'<span class="skel skel-spec"></span>'.repeat(4)}</div>
   </div>`;
-  $("#preview-count").textContent = "–";
-  $("#preview-locked").innerHTML = Array.from({ length: 4 }, () =>
-    `<li><div class="locked-item"><span class="skel" style="width:28px;height:28px;border-radius:8px"></span><span class="skel skel-line" style="width:60%"></span></div></li>`
-  ).join("");
   renderPreviewStatic(state.config.price);
 }
 
+/** What the paid report answers, as plain questions (same for every VIN). */
+const PREVIEW_QUESTIONS = ["crash", "water", "gauge", "airbag", "users", "car"];
+
 function renderPreviewStatic(price) {
-  $("#preview-locked-hint").innerHTML = icon("lock", "ico-sm") + `<span>${esc(t("preview.lockedHint"))}</span>`;
-  $("#preview-includes").innerHTML = [1, 2, 3, 4, 5]
-    .map((i) => `<li>${icon("check", "ico-sm")}<span>${esc(t(`preview.include.${i}`))}</span></li>`)
-    .join("");
+  $("#preview-locked").innerHTML = PREVIEW_QUESTIONS.map(
+    (ic, i) => `<li><span class="q-icon" aria-hidden="true">${icon(ic, "ico-sm")}</span><span>${esc(t(`preview.q.${i + 1}`))}</span></li>`
+  ).join("");
   $("#preview-fineprint").innerHTML = icon("bank", "ico-sm") + `<span>${esc(t("preview.paymentNote"))}</span>`;
   $("#price-usd").textContent = usdFromCents(price.usdCents);
   $("#price-khr").textContent = price.khr ? "≈ " + khr(price.khr) : "";
+  $("#go-checkout-label").textContent = tf("preview.payWith", { price: usdFromCents(price.usdCents) });
 }
 
 function renderPreview() {
@@ -441,41 +443,21 @@ function renderPreview() {
   if (!p) return;
 
   const vv = p.vehicle || {};
-  const sections = Array.isArray(p.availability?.sections) ? p.availability.sections : [];
   const price = p.price || state.config.price;
 
   $("#preview-vehicle").innerHTML = `<div class="veh">
-    <div class="veh-top">
-      <div>
-        <span class="veh-name">${esc(vehicleName(vv) || p.vin)}</span>
-        <span class="veh-vin-row"><span class="veh-vin">${esc(p.vin)}</span>${copyBtn(p.vin, "report.copyVin")}</span>
-      </div>
-      ${p.availability?.source === "nhtsa"
-        ? `<span class="pill pill-neutral">${esc(t("preview.sourceNhtsa"))}</span>`
-        : `<span class="pill pill-accent">${esc(sections.length)} ${esc(t("preview.findings"))}</span>`}
+    <div>
+      <span class="veh-name">${esc(vehicleName(vv) || p.vin)}</span>
+      <span class="veh-vin-row"><span class="veh-vin">${esc(p.vin)}</span>${copyBtn(p.vin, "report.copyVin")}</span>
+      ${p.availability?.source === "nhtsa" ? `<span class="veh-source">${esc(t("preview.sourceNhtsa"))}</span>` : ""}
     </div>
     <div class="spec-grid">
       ${specCell("spec.year", vv.year)}
       ${specCell("spec.body", vv.body)}
       ${specCell("spec.engine", vv.engine)}
-      ${specCell("spec.drive", vv.drive)}
       ${specCell("spec.origin", vv.origin)}
-      ${specCell("spec.mileage", has(vv.mileage) ? num(vv.mileage) + " " + t("odo.miles") : "—")}
     </div>
   </div>`;
-
-  $("#preview-count").textContent = String(sections.length);
-
-  $("#preview-locked").innerHTML = sections
-    .map(
-      (secKey) => `<li>
-        <div class="locked-item">
-          <span class="lock-icon" aria-hidden="true">${icon(FLAG_ICON[secKey] || "lock", "ico-sm")}</span>
-          <span class="locked-name">${esc(t(`flag.${secKey}`))}</span>
-        </div>
-      </li>`
-    )
-    .join("");
 
   renderPreviewStatic(price);
 }
@@ -664,7 +646,7 @@ function renderCheckoutView(order) {
   $("#pay-khr").textContent = order.amount.khr ? "≈ " + khr(order.amount.khr) : "";
   $("#pay-ref").textContent = order.ref;
   $("#copy-ref").dataset.copy = order.ref;
-  $("#pay-mode-pill").textContent = order.paymentMode === "mock" ? "DEMO" : "KHQR";
+  $("#pay-mode-pill").hidden = order.paymentMode !== "mock";
   $("#qr-code").innerHTML = renderQrSvg(order.khqr.payload, { quietZone: 4 });
   state.lastOrderStatus = null;
   renderCheckoutState();
@@ -807,22 +789,29 @@ function verdictHaptic(verdict) {
   haptic({ pass: "success", fail: "error", warn: "warn" }[verdict] || "tap");
 }
 
-function renderFlags(v, lang) {
-  return v.flags
-    .map(
-      (f) => `<li>
-        <div class="flag-item">
-          <span class="flag-icon is-${esc(f.severity)}" aria-hidden="true">${icon(SEVERITY_ICON[f.severity] || "help")}</span>
-          <span class="flag-body">
-            <span class="flag-head">
-              <span class="flag-name">${esc(t(`flag.${f.key}`))}</span>
-              ${has(f.usValue) ? `<span class="pill pill-${esc(f.severity)}">${esc(f.usValue)}</span>` : ""}
-            </span>
-            <span class="flag-note">${esc(f.note?.[lang] ?? f.note?.en ?? "")}</span>
-          </span>
+const SEVERITY_ORDER = { fail: 0, warn: 1, unknown: 2, pass: 3 };
+const sevOf = (s) => (s in SEVERITY_ORDER ? s : "unknown");
+
+/** Worst first, each with an icon, a plain label, a one-word status and the explanation. */
+function renderFindings(flags, lang) {
+  return flags
+    .slice()
+    .sort((a, b) => SEVERITY_ORDER[sevOf(a.severity)] - SEVERITY_ORDER[sevOf(b.severity)])
+    .map((f) => {
+      const sev = sevOf(f.severity);
+      return `<li>
+        <div class="finding is-${sev}">
+          <span class="finding-icon is-${sev}" aria-hidden="true">${icon(SEVERITY_ICON[sev] || "help")}</span>
+          <div>
+            <div class="finding-head">
+              <span class="finding-name">${esc(t(`flag.${f.key}`))}</span>
+              <span class="pill pill-${sev}">${esc(t(`status.${sev}`))}</span>
+            </div>
+            <p class="finding-note">${esc(f.note?.[lang] ?? f.note?.en ?? "")}</p>
+          </div>
         </div>
-      </li>`
-    )
+      </li>`;
+    })
     .join("");
 }
 
@@ -830,28 +819,34 @@ function brandTone(brand) {
   if (!has(brand)) return "pass";
   const b = String(brand).toLowerCase();
   if (b === "clean" || b === "none") return "pass";
-  if (/salvage|flood|junk|total|dismantl|non-?repairable|odometer|not actual/.test(b)) return "fail";
+  if (/salvage|flood|junk|fire|total|dismantl|non-?repairable|odometer|not actual/.test(b)) return "fail";
   return "warn";
+}
+
+function brandLabel(brand) {
+  const key = `brand.${String(brand).toUpperCase()}`;
+  const label = t(key);
+  return label === key ? String(brand) : label;
 }
 
 function renderTitleTimeline(v) {
   const records = (v.title?.records || []).slice().sort((a, b) => String(b.date).localeCompare(String(a.date)));
   if (!records.length) {
-    return `<p class="flag-note">${esc(t("flag.clear"))}</p>`;
+    return `<p class="callout is-unknown">${icon("info", "ico-sm")}<span>${esc(t("report.title.none"))}</span></p>`;
   }
   return `<ol class="timeline">
     ${records
       .map((r) => {
         const tone = brandTone(r.brand);
-        const meta = [r.state, has(r.odometer) ? `${num(r.odometer)} ${t("odo.miles")}` : null].filter(Boolean).join(" · ");
+        const meta = [r.state, has(r.odometer) ? milesText(r.odometer) : null].filter(Boolean).join(" · ");
         return `<li class="tl-item">
           <span class="tl-dot is-${tone}" aria-hidden="true"></span>
           <div>
             <div class="tl-top">
-              <span class="tl-date">${esc(r.date)}</span>
-              ${has(r.brand) ? `<span class="pill pill-${tone}">${esc(r.brand)}</span>` : ""}
+              <span class="tl-date">${esc(friendlyDate(r.date))}</span>
+              ${has(r.brand) ? `<span class="pill pill-${tone}">${esc(brandLabel(r.brand))}</span>` : ""}
             </div>
-            <p class="tl-event">${esc(r.event)}</p>
+            ${has(r.event) ? `<p class="tl-event">${esc(r.event)}</p>` : ""}
             ${meta ? `<p class="tl-meta">${esc(meta)}</p>` : ""}
           </div>
         </li>`;
@@ -863,19 +858,19 @@ function renderTitleTimeline(v) {
 function odometerChart(readings) {
   const W = 400;
   const H = 170;
-  const pad = { l: 34, r: 12, t: 18, b: 24 };
+  const pad = { l: 38, r: 12, t: 22, b: 24 };
   const pts = readings
     .map((o) => ({ ...o, ts: new Date(o.date).getTime() }))
     .filter((o) => Number.isFinite(o.ts))
     .sort((a, b) => a.ts - b.ts);
-  if (!pts.length) return "";
+  if (pts.length < 2) return "";
 
   const maxMi = Math.max(...pts.map((p) => p.miles), 1);
   const yMax = Math.ceil((maxMi * 1.1) / 10000) * 10000 || 10000;
   const t0 = pts[0].ts;
   const t1 = pts[pts.length - 1].ts;
   const span = Math.max(1, t1 - t0);
-  const x = (ts) => (pts.length === 1 ? (pad.l + W - pad.r) / 2 : pad.l + ((ts - t0) / span) * (W - pad.l - pad.r));
+  const x = (ts) => pad.l + ((ts - t0) / span) * (W - pad.l - pad.r);
   const y = (mi) => pad.t + (1 - mi / yMax) * (H - pad.t - pad.b);
 
   const grid = [0, 0.5, 1]
@@ -890,8 +885,7 @@ function odometerChart(readings) {
     .slice(1)
     .map((p, i) => {
       const a = pts[i];
-      const cls = p.suspect ? "odo-line is-bad" : "odo-line";
-      return `<line class="${cls}" x1="${x(a.ts)}" y1="${y(a.miles)}" x2="${x(p.ts)}" y2="${y(p.miles)}"${p.suspect ? ' style="stroke:var(--fail);stroke-dasharray:4 4"' : ""}/>`;
+      return `<line class="odo-line" x1="${x(a.ts)}" y1="${y(a.miles)}" x2="${x(p.ts)}" y2="${y(p.miles)}"${p.suspect ? ' style="stroke:var(--fail);stroke-dasharray:6 5"' : ""}/>`;
     })
     .join("");
 
@@ -900,50 +894,76 @@ function odometerChart(readings) {
       const cx = x(p.ts);
       const cy = y(p.miles);
       return p.suspect
-        ? `<circle class="odo-ring" cx="${cx}" cy="${cy}" r="9"/><circle class="odo-pt is-bad" cx="${cx}" cy="${cy}" r="4"/>
-           <text class="is-bad" x="${Math.min(W - pad.r, Math.max(pad.l, cx))}" y="${cy - 14}" text-anchor="middle">${esc(num(p.miles))}</text>`
-        : `<circle class="odo-pt" cx="${cx}" cy="${cy}" r="3.5"/>`;
+        ? `<circle class="odo-ring" cx="${cx}" cy="${cy}" r="11"/><circle class="odo-pt is-bad" cx="${cx}" cy="${cy}" r="5"/>
+           <text class="is-bad" x="${Math.min(W - pad.r - 20, Math.max(pad.l + 20, cx))}" y="${cy - 16}" text-anchor="middle">${esc(num(p.miles))}</text>`
+        : `<circle class="odo-pt" cx="${cx}" cy="${cy}" r="4.5"/>`;
     })
     .join("");
 
   const y0 = new Date(t0).getFullYear();
   const y1 = new Date(t1).getFullYear();
-  const xLabels = `<text x="${pad.l}" y="${H - 6}" text-anchor="start">${y0}</text>${
-    y1 !== y0 ? `<text x="${W - pad.r}" y="${H - 6}" text-anchor="end">${y1}</text>` : ""
+  const xLabels = `<text x="${pad.l}" y="${H - 4}" text-anchor="start">${y0}</text>${
+    y1 !== y0 ? `<text x="${W - pad.r}" y="${H - 4}" text-anchor="end">${y1}</text>` : ""
   }`;
 
   return `<div class="odo-chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t("report.section.odometer"))}">${grid}${segs}${dots}${xLabels}</svg></div>`;
 }
 
+/** One plain sentence first, then the chart, then each reading in miles and km. */
 function renderOdometer(v) {
   const readings = v.odometer || [];
   if (!readings.length) {
-    return `<p class="flag-note">${esc(t("flag.clear"))}</p>`;
+    return `<p class="callout is-unknown">${icon("info", "ico-sm")}<span>${esc(t("report.odo.none"))}</span></p>`;
   }
-  const rows = readings
+  const asc = readings.slice().sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  const bad = asc.findIndex((o) => o.suspect);
+  // The sentence must agree with the odometer finding above it.
+  const odoFlag = (v.flags || []).find((f) => f.key === "odometer");
+  const callout =
+    bad >= 0
+      ? `<p class="callout is-fail">${icon("alert", "ico-sm")}<span>${esc(
+          tf("report.odo.bad", {
+            date: friendlyDate(asc[bad].date),
+            from: bad > 0 ? num(asc[bad - 1].miles) : "—",
+            to: num(asc[bad].miles)
+          })
+        )}</span></p>`
+      : odoFlag && (odoFlag.severity === "warn" || odoFlag.severity === "fail")
+        ? `<p class="callout is-${odoFlag.severity === "fail" ? "fail" : "warn"}">${icon("alert", "ico-sm")}<span>${esc(
+            odoFlag.note?.[getLang()] ?? odoFlag.note?.en ?? ""
+          )}</span></p>`
+        : `<p class="callout is-pass">${icon("check", "ico-sm")}<span>${esc(t("report.odo.ok"))}</span></p>`;
+
+  const rows = asc
     .slice()
-    .sort((a, b) => String(b.date).localeCompare(String(a.date)))
+    .reverse()
     .map(
       (o) => `<div class="odo-row ${o.suspect ? "is-bad" : ""}">
-        <span class="odo-date mono">${esc(o.date)}</span>
-        <span class="odo-src">${o.suspect ? `<span class="pill pill-fail">${esc(t("report.odo.suspect"))}</span>` : esc(o.source || "")}</span>
-        <span class="odo-mi">${esc(num(o.miles))}</span>
+        <div class="odo-left">
+          <span class="odo-date">${esc(friendlyDate(o.date))}</span>
+          ${has(o.source) ? `<span class="odo-src">${esc(o.source)}</span>` : ""}
+          ${o.suspect ? `<span class="pill pill-fail">${esc(t("report.odo.suspect"))}</span>` : ""}
+        </div>
+        <div class="odo-right">
+          <span class="odo-mi">${esc(milesText(o.miles))}</span>
+          <span class="odo-km">${esc(kmText(o.miles))}</span>
+        </div>
       </div>`
     )
     .join("");
-  return `${odometerChart(readings)}<div class="odo-list">${rows}</div>`;
+  return `${callout}${odometerChart(readings)}<div class="odo-list">${rows}</div>`;
 }
 
 function renderAuctionSection(v) {
   if (!v.auction) return "";
   return `<section class="rep-section">
-    <p class="section-label">${esc(t("report.section.auction"))}</p>
+    <h2 class="h2">${esc(t("report.section.auction"))}</h2>
     <div class="card">
       <div class="spec-grid">
         ${specCell("auction.condition", v.auction.condition)}
         ${specCell("auction.lastSale", has(v.auction.lastSalePrice) ? usd(v.auction.lastSalePrice) : "—")}
         ${specCell("auction.photos", has(v.auction.photoCount) ? String(v.auction.photoCount) : "—")}
-        ${specCell("auction.saleDate", v.auction.lastSaleDate)}
+        ${specCell("auction.saleDate", has(v.auction.lastSaleDate) ? friendlyDate(v.auction.lastSaleDate) : null)}
       </div>
     </div>
   </section>`;
@@ -956,7 +976,6 @@ function renderReport() {
   const lang = getLang();
   const vv = v.vehicle || {};
   const verdict = ["pass", "fail", "warn", "unknown"].includes(v.verdict) ? v.verdict : "unknown";
-  const verdictIcon = { pass: "shield", fail: "shieldX", warn: "alert", unknown: "help" }[verdict];
   const ref = v.meta?.orderRef || "—";
   const generated = formatDateTime(v.meta?.generatedAt, lang);
   const dataAsOf = formatDateTime(v.dataAsOf, lang);
@@ -964,10 +983,9 @@ function renderReport() {
     v.summary?.source === "llm" ? "report.summary.source.llm" : "report.summary.source.template";
 
   const flags = Array.isArray(v.flags) ? v.flags : [];
-  const issues = flags.filter((f) => f.severity === "fail" || f.severity === "warn").length;
-  const records = v.title?.records?.length ?? 0;
-  const readings = v.odometer?.length ?? 0;
-  const mileageStr = has(vv.mileage) ? num(vv.mileage) : "—";
+  const problems = flags.filter((f) => f.severity === "fail" || f.severity === "warn").length;
+  const hasFail = flags.some((f) => f.severity === "fail");
+  const lastMiles = has(vv.mileage) ? vv.mileage : v.odometer?.length ? v.odometer[v.odometer.length - 1].miles : null;
 
   $("#report-body").innerHTML = `
     <div class="panel-head">
@@ -976,52 +994,62 @@ function renderReport() {
 
     <div class="verdict is-${verdict}">
       <div class="verdict-top">
-        <span class="verdict-icon" aria-hidden="true">${icon(verdictIcon)}</span>
+        <span class="verdict-icon" aria-hidden="true">${icon(SEVERITY_ICON[verdict] || "help")}</span>
         <div>
           <span class="verdict-title">${esc(t(`report.verdict.${verdict}`))}</span>
-          <span class="verdict-sub">${esc(vehicleName(vv) || v.vin)}</span>
-          <span class="veh-vin-row"><span class="veh-vin">${esc(v.vin)}</span>${copyBtn(v.vin, "report.copyVin")}</span>
+          <p class="verdict-advice">${esc(t(`report.advice.${verdict}`))}</p>
         </div>
       </div>
       <div class="stats">
-        <div class="stat"><div class="stat-k">${esc(t("report.stat.issues"))}</div><div class="stat-v">${esc(issues)}</div></div>
-        <div class="stat"><div class="stat-k">${esc(t("report.stat.mileage"))}</div><div class="stat-v">${esc(mileageStr)}</div></div>
-        <div class="stat"><div class="stat-k">${esc(t("report.stat.state"))}</div><div class="stat-v">${esc(v.title?.state || "—")}</div></div>
-        <div class="stat"><div class="stat-k">${esc(t("report.stat.records"))}</div><div class="stat-v">${esc(records)}</div></div>
+        <div class="stat">
+          <div class="stat-k">${esc(t("report.problems"))}</div>
+          <div class="stat-v ${problems ? (hasFail ? "is-fail" : "") : "is-pass"}">${esc(problems)}</div>
+        </div>
+        <div class="stat">
+          <div class="stat-k">${esc(t("report.lastMileage"))}</div>
+          <div class="stat-v">${esc(has(lastMiles) ? milesText(lastMiles) : "—")}</div>
+          ${has(lastMiles) ? `<div class="stat-sub">${esc(kmText(lastMiles))}</div>` : ""}
+        </div>
+      </div>
+      <div class="verdict-car">
+        <span class="veh-name">${esc(vehicleName(vv) || v.vin)}</span>
+        <span class="veh-vin-row"><span class="veh-vin">${esc(v.vin)}</span>${copyBtn(v.vin, "report.copyVin")}</span>
       </div>
     </div>
 
+    <div class="split split-report">
+    <div class="split-main">
     <section class="rep-section">
-      <p class="section-label">${esc(t("report.section.flags"))}<span class="aside mono">${esc(flags.length)}</span></p>
-      <div class="card card-flush">
-        <ul class="flag-list">${renderFlags(v, lang)}</ul>
-      </div>
+      <h2 class="h2">${esc(t("report.section.flags"))}</h2>
+      <ul class="list-card findings">${renderFindings(flags, lang)}</ul>
     </section>
 
     <section class="rep-section">
-      <p class="section-label">${esc(t("report.section.odometer"))}<span class="aside">${esc(tf("report.odo.readings", { n: readings }))}</span></p>
-      <div class="card">${renderOdometer(v)}</div>
-    </section>
-
-    <section class="rep-section">
-      <p class="section-label">${esc(t("report.section.title"))}<span class="aside mono">${esc(v.title?.state || "—")}</span></p>
-      <div class="card">${renderTitleTimeline(v)}</div>
-    </section>
-
-    ${renderAuctionSection(v)}
-
-    <section class="rep-section">
-      <p class="section-label">${esc(t("report.section.summary"))}</p>
+      <h2 class="h2">${esc(t("report.section.summary"))}</h2>
       <div class="card">
         <p class="summary-text">${esc(v.summary?.[lang] ?? v.summary?.en ?? "")}</p>
         <p class="summary-source">${icon(v.summary?.source === "llm" ? "sparkle" : "doc", "ico-sm")}<span>${esc(t(summarySourceKey))}</span></p>
       </div>
       <p class="rep-note">${icon("info", "ico-sm")}<span>${esc(t("report.note.absence"))}</span></p>
     </section>
+    </div>
+
+    <div class="split-side">
+    <section class="rep-section">
+      <h2 class="h2">${esc(t("report.section.odometer"))}</h2>
+      <div class="card">${renderOdometer(v)}</div>
+    </section>
 
     <section class="rep-section">
-      <p class="section-label">${esc(t("report.section.meta"))}</p>
-      <div class="card">
+      <h2 class="h2">${esc(t("report.section.title"))}</h2>
+      <div class="card">${renderTitleTimeline(v)}</div>
+    </section>
+
+    ${renderAuctionSection(v)}
+
+    <details class="more">
+      <summary><span>${esc(t("report.more"))}</span>${icon("chevron")}</summary>
+      <div class="more-body">
         <div class="spec-grid">
           ${specCell("spec.make", vv.make)}
           ${specCell("spec.model", [vv.model, vv.trim].filter(Boolean).join(" ") || null)}
@@ -1030,16 +1058,18 @@ function renderReport() {
           ${specCell("spec.engine", vv.engine)}
           ${specCell("spec.drive", vv.drive)}
           ${specCell("spec.origin", vv.origin)}
-          ${specCell("spec.mileage", has(vv.mileage) ? num(vv.mileage) + " " + t("odo.miles") : "—")}
+          ${specCell("report.stat.state", v.title?.state)}
         </div>
         <div class="rep-meta">
+          <div class="rep-meta-row"><span>${esc(t("report.meta.ref"))}</span><span class="mono">${esc(ref)}</span></div>
           <div class="rep-meta-row"><span>${esc(t("report.meta.source"))}</span><span class="mono">${esc(v.source)}</span></div>
           <div class="rep-meta-row"><span>${esc(t("report.meta.dataAsOf"))}</span><span class="mono">${esc(dataAsOf)}</span></div>
-          <div class="rep-meta-row"><span>${esc(t("report.meta.ref"))}</span><span class="mono">${esc(ref)}</span></div>
           <div class="rep-meta-row"><span>${esc(t("report.meta.generated"))}</span><span class="mono">${esc(generated)}</span></div>
         </div>
       </div>
-    </section>
+    </details>
+    </div>
+    </div>
 
     <div class="rep-actions">
       <button class="btn btn-primary" type="button" id="report-new">${icon("search")}<span>${esc(t("report.newSearch"))}</span></button>
@@ -1142,8 +1172,9 @@ async function handleCopy(btn) {
 /** Static icons in index.html are injected once, before i18n runs. */
 function mountStaticIcons() {
   $$("#trust-list li[data-icon]").forEach((li) => li.insertAdjacentHTML("afterbegin", icon(li.dataset.icon)));
-  $("#vin-clear").innerHTML = icon("clear");
-  $("#vin-paste").innerHTML = icon("paste");
+  $("#vin-clear").innerHTML = `${icon("clear", "ico-sm")}<span data-i18n="action.clear"></span>`;
+  $("#vin-paste").innerHTML = `${icon("paste", "ico-sm")}<span data-i18n="action.paste"></span>`;
+  $$("[data-icon-slot]").forEach((el) => (el.outerHTML = icon(el.dataset.iconSlot)));
   $("#copy-ref").innerHTML = icon("copy", "ico-sm");
   $("#checkout-notice").insertAdjacentHTML("afterbegin", icon("info", "ico-sm"));
   $("#save-qr").innerHTML = `${icon("download")}<span data-i18n="checkout.saveQr"></span>`;
@@ -1156,7 +1187,6 @@ function mountStaticIcons() {
 
 async function init() {
   mountStaticIcons();
-  buildPlate();
   initI18n();
   // Trigger localStorage migration early
   getUnlockedList();
@@ -1227,7 +1257,7 @@ async function init() {
   document.addEventListener(
     "pointerdown",
     (e) => {
-      const el = e.target.closest(".btn, .chip, .recent-item, .icon-btn, .lang-btn, .link-btn");
+      const el = e.target.closest(".btn, .row-btn, .field-btn, .icon-btn, .lang-btn, .link-btn");
       if (el && !el.disabled) haptic(el.classList.contains("lang-btn") ? "select" : "tap");
     },
     { passive: true }
@@ -1275,6 +1305,7 @@ async function init() {
   });
 
   document.addEventListener("vinlarn:langchange", () => {
+    renderStepText();
     renderExamples();
     renderRecent();
     updateVinUi();
