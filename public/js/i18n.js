@@ -32,6 +32,8 @@ export const DICT = {
     "err.rateLimited": "អ្នកបានឆែកច្រើនដងពេកក្នុងមួយនាទី — សូមរង់ចាំបន្តិច។",
     "err.upstream": "ប្រភពទិន្នន័យអាមេរិកកំពុងមានបញ្ហាបណ្តោះអាសន្ន — សូមព្យាយាមម្តងទៀត។",
     "err.noRecords": "គ្មានកំណត់ត្រាប្រវត្តិសម្រាប់ VIN នេះទេ។",
+    "err.noRecordsFor": "VIN នេះជារបស់ {vehicle} ប៉ុន្តែរកមិនឃើញកំណត់ត្រាប្រវត្តិនៅអាមេរិកទេ។ មិនគិតប្រាក់ទេ។",
+    "err.noRecordsDemo": "របៀបសាកល្បងមានទិន្នន័យតែសម្រាប់ VIN ឧទាហរណ៍ខាងក្រោមប៉ុណ្ណោះ។",
     "err.generic": "មានបញ្ហាបច្ចេកទេស — សូមព្យាយាមម្តងទៀត។",
 
     "trust.1": "ទិន្នន័យពីប្រភពអាមេរិក ដូចជា NMVTIS និងរដ្ឋាភិបាលរដ្ឋ។",
@@ -202,6 +204,8 @@ export const DICT = {
     "err.rateLimited": "Too many requests in one minute — please wait a moment.",
     "err.upstream": "Vehicle history sources are temporarily unavailable — please try again.",
     "err.noRecords": "No history records found for this VIN.",
+    "err.noRecordsFor": "This VIN is a {vehicle}, but no US history records were found. You have not been charged.",
+    "err.noRecordsDemo": "Demo mode only has history for the sample VINs below.",
     "err.generic": "Something went wrong — please try again.",
 
     "trust.1": "Sourced from US records such as NMVTIS and state agencies.",

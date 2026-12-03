@@ -49,6 +49,7 @@ const state = {
   pollInFlight: false,
   vinLoading: false,
   vinErrorKey: null,
+  vinErrorVars: {},
   lastOrderStatus: null,
   prevVinLen: 0
 };
@@ -250,16 +251,17 @@ function goTo(step) {
   }
 
   return transition(() => {
+    const cur = state.step;
     Object.entries(PANELS).forEach(([name, n]) => {
       const panel = $(`#panel-${name}`);
-      if (panel) panel.hidden = n !== step;
+      if (panel) panel.hidden = n !== cur;
     });
 
     $$("#progress .step").forEach((el, i) => {
       const n = i + 1;
-      el.classList.toggle("is-done", n < step);
-      el.classList.toggle("is-active", n === step);
-      if (n === step) el.setAttribute("aria-current", "step");
+      el.classList.toggle("is-done", n < cur);
+      el.classList.toggle("is-active", n === cur);
+      if (n === cur) el.setAttribute("aria-current", "step");
       else el.removeAttribute("aria-current");
     });
 
@@ -378,8 +380,15 @@ function renderRecent() {
     .join("");
 }
 
-function setVinErrorKey(key) {
+function vinErrorText() {
+  const base = tf(state.vinErrorKey, state.vinErrorVars);
+  if (state.vinErrorKey === "err.noRecordsFor" && state.config.demoMode) return `${base} ${t("err.noRecordsDemo")}`;
+  return base;
+}
+
+function setVinErrorKey(key, vars = {}) {
   state.vinErrorKey = key || null;
+  state.vinErrorVars = vars;
   const msg = $("#vin-msg");
   const input = $("#vin-input");
   const field = $("#vin-field");
@@ -389,7 +398,7 @@ function setVinErrorKey(key) {
     field.classList.remove("is-invalid");
     return;
   }
-  msg.innerHTML = icon("alert", "ico-sm") + `<span>${esc(t(key))}</span>`;
+  msg.innerHTML = icon("alert", "ico-sm") + `<span>${esc(vinErrorText())}</span>`;
   input.setAttribute("aria-invalid", "true");
   field.classList.add("is-invalid");
   replayClass(field, "shake");
@@ -517,7 +526,9 @@ async function openPreview(vin, previewData = null) {
   }
 
   if (!data.availability?.hasRecords) {
-    setVinErrorKey("err.noRecords");
+    const name = vehicleName(data.vehicle);
+    if (name) setVinErrorKey("err.noRecordsFor", { vehicle: name });
+    else setVinErrorKey("err.noRecords");
     goTo(1);
     return;
   }
@@ -1245,7 +1256,7 @@ async function init() {
     renderRecent();
     updateVinUi();
     setBtn($("#vin-submit"), { label: t(state.vinLoading ? "search.checking" : "search.button"), loading: state.vinLoading });
-    if (state.vinErrorKey) $("#vin-msg").innerHTML = icon("alert", "ico-sm") + `<span>${esc(t(state.vinErrorKey))}</span>`;
+    if (state.vinErrorKey) $("#vin-msg").innerHTML = icon("alert", "ico-sm") + `<span>${esc(vinErrorText())}</span>`;
     renderPreviewStatic(state.preview?.price || state.config.price);
     if (state.preview) renderPreview();
     if (state.order) renderCheckoutState();
