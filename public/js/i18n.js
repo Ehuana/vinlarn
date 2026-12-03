@@ -18,6 +18,7 @@ export const DICT = {
     "search.placeholder": "ឧ. JTDKN3DU4L1234567",
     "search.hint": "មាននៅលើកញ្ចក់រថយន្ត ឬលើក្រដាសពន្ធ",
     "search.button": "ឆែកប្រវត្តិ",
+    "search.checking": "កំពុងពិនិត្យ...",
     "search.examples": "ឧទាហរណ៍សាកល្បង",
     "search.clearRecent": "លុបបញ្ជី",
     "search.recent": "រថយន្តដែលបានឆែក",
@@ -26,6 +27,12 @@ export const DICT = {
     "search.err.chars": "VIN មិនអាចមានអក្សរ I, O ឬ Q ទេ។",
     "search.err.checkdigit": "លេខត្រួតពិនិត្យ VIN មិនត្រឹមត្រូវ — សូមពិនិត្យម្តងទៀត។",
     "search.err.unknown": "រកមិនឃើញទិន្នន័យសម្រាប់ VIN នេះទេ។ សូមសាកល្បងឧទាហរណ៍ខាងក្រោម។",
+
+    "err.network": "មិនអាចភ្ជាប់ទៅម៉ាស៊ីនមេបានទេ — សូមពិនិត្យអ៊ីនធឺណិត ហើយព្យាយាមម្តងទៀត។",
+    "err.rateLimited": "អ្នកបានឆែកច្រើនដងពេកក្នុងមួយនាទី — សូមរង់ចាំបន្តិច។",
+    "err.upstream": "ប្រភពទិន្នន័យអាមេរិកកំពុងមានបញ្ហាបណ្តោះអាសន្ន — សូមព្យាយាមម្តងទៀត។",
+    "err.noRecords": "គ្មានកំណត់ត្រាប្រវត្តិសម្រាប់ VIN នេះទេ។",
+    "err.generic": "មានបញ្ហាបច្ចេកទេស — សូមព្យាយាមម្តងទៀត។",
 
     "trust.1": "ទិន្នន័យពីប្រភពអាមេរិក ដូចជា NMVTIS និងរដ្ឋាភិបាលរដ្ឋ។",
     "trust.2": "មិនរក្សាទុកព័ត៌មានផ្ទាល់ខ្លួនរបស់អ្នកទេ។",
@@ -46,6 +53,7 @@ export const DICT = {
     "preview.include.2": "ការបុកធ្ងន់ / Salvage / លិចទឹក",
     "preview.include.3": "ប្រវត្តិគីឡូម៉ែត្រ និងការកែគីឡូ",
     "preview.include.4": "ឈុតរូបថតពីការដេញថ្លៃ ប្រសិនបើមាន",
+    "preview.include.5": "កំណត់ត្រាពោងសុវត្ថិភាព និងគ្រោះថ្នាក់ចរាចរណ៍",
 
     /* ── 3 checkout ─────────────────────── */
     "checkout.eyebrow": "ជំហានទី ៣ — ទូទាត់ប្រាក់",
@@ -54,6 +62,14 @@ export const DICT = {
     "checkout.expires": "ផុតកំណត់ក្នុង",
     "checkout.scan": "បើកកម្មវិធីធនាគាររបស់អ្នក រួចស្កេនកូដនេះ។ របាយការណ៍នឹងបើកភ្លាម។",
     "checkout.paid": "ខ្ញុំបានបង់ប្រាក់ហើយ",
+    "checkout.simulate": "សាកល្បងបង់ប្រាក់ (Demo)",
+    "checkout.checkStatus": "ពិនិត្យស្ថានភាពទូទាត់",
+    "checkout.waiting": "កំពុងរង់ចាំការទូទាត់តាម KHQR...",
+    "checkout.received": "បានទទួលការទូទាត់ហើយ — កំពុងរៀបចំរបាយការណ៍...",
+    "checkout.preparing": "កំពុងទាញទិន្នន័យ និងរៀបចំរបាយការណ៍របស់អ្នក...",
+    "checkout.expired": "កូដ KHQR នេះផុតកំណត់ហើយ។ សូមបង្កើតកូដថ្មី។",
+    "checkout.newQr": "បង្កើតកូដ QR ថ្មី",
+    "checkout.failed": "បានទទួលប្រាក់ ប៉ុន្តែមិនអាចទាញរបាយការណ៍បានទេ។ សូមរក្សាទុកលេខយោងនេះ៖",
     "checkout.cancel": "ត្រឡប់ទៅវិញ",
     "checkout.demo": "គំរូពិសោធន៍ — គ្មានការទូទាត់ពិតប្រាកដ",
 
@@ -73,12 +89,17 @@ export const DICT = {
     "report.verdict.pass": "ឡានមូល — គ្មានបញ្ហាធ្ងន់ធ្ងរ",
     "report.verdict.fail": "បុកធ្ងន់ / Salvage — មិនគួរទិញ",
     "report.verdict.warn": "មានចំណុចត្រូវប្រុងប្រយ័ត្ន",
+    "report.verdict.unknown": "ទិន្នន័យមិនគ្រប់គ្រាន់ — មិនអាចបញ្ជាក់បាន",
 
     "report.meta.vin": "VIN",
     "report.meta.source": "ប្រភពទិន្នន័យ",
+    "report.meta.dataAsOf": "ទិន្នន័យគិតត្រឹម",
     "report.meta.generated": "បង្កើតនៅ",
     "report.meta.ref": "លេខយោង",
     "report.meta.lang": "ភាសារបាយការណ៍",
+    "report.note.absence": "គ្មានកំណត់ត្រា មិនមែនមានន័យថាគ្មានហេតុការណ៍កើតឡើងទេ។ ទិន្នន័យអាស្រ័យលើអ្វីដែលរដ្ឋ និងក្រុមហ៊ុនធានារ៉ាប់រងអាមេរិកបានរាយការណ៍។",
+    "report.summary.source.llm": "ប្រភពសេចក្តីសង្ខេប៖ AI (Claude)",
+    "report.summary.source.template": "ប្រភពសេចក្តីសង្ខេប៖ ទម្រង់ស្វ័យប្រវត្តិ",
 
     "flag.clear": "គ្មានកំណត់ត្រា",
 
@@ -86,6 +107,8 @@ export const DICT = {
     "flag.salvage": "ប្រវត្តិ Salvage",
     "flag.flood": "ប្រវត្តិលិចទឹក",
     "flag.odometer": "ប្រវត្តិគីឡូម៉ែត្រ",
+    "flag.airbag": "ពោងសុវត្ថិភាព",
+    "flag.accident": "ប្រវត្តិគ្រោះថ្នាក់",
     "flag.owners": "ចំនួនម្ចាស់",
     "flag.lien": "ឥណទានជាប់",
 
@@ -128,6 +151,7 @@ export const DICT = {
     "search.placeholder": "e.g. JTDKN3DU4L1234567",
     "search.hint": "On the windshield or the import tax paper",
     "search.button": "Check history",
+    "search.checking": "Checking...",
     "search.examples": "Try an example",
     "search.clearRecent": "Clear",
     "search.recent": "Vehicles you checked",
@@ -136,6 +160,12 @@ export const DICT = {
     "search.err.chars": "A VIN cannot contain the letters I, O or Q.",
     "search.err.checkdigit": "This VIN's check digit doesn't validate — please re-check it.",
     "search.err.unknown": "No data found for this VIN. Try one of the examples below.",
+
+    "err.network": "Could not reach the server — check your connection and try again.",
+    "err.rateLimited": "Too many requests in one minute — please wait a moment.",
+    "err.upstream": "Vehicle history sources are temporarily unavailable — please try again.",
+    "err.noRecords": "No history records found for this VIN.",
+    "err.generic": "Something went wrong — please try again.",
 
     "trust.1": "Sourced from US records such as NMVTIS and state agencies.",
     "trust.2": "We don't store your personal information.",
@@ -156,6 +186,7 @@ export const DICT = {
     "preview.include.2": "Major collision / salvage / flood",
     "preview.include.3": "Mileage history and rollback checks",
     "preview.include.4": "Auction photo set, where available",
+    "preview.include.5": "Airbag deployment and accident records",
 
     /* ── 3 checkout ─────────────────────── */
     "checkout.eyebrow": "Step 3 of 4 — Payment",
@@ -164,8 +195,16 @@ export const DICT = {
     "checkout.expires": "Expires in",
     "checkout.scan": "Open your banking app and scan this code. The report unlocks right away.",
     "checkout.paid": "I've paid",
+    "checkout.simulate": "Simulate payment (demo)",
+    "checkout.checkStatus": "Check payment status",
+    "checkout.waiting": "Waiting for KHQR payment...",
+    "checkout.received": "Payment received — preparing report...",
+    "checkout.preparing": "Fetching history records and building your report...",
+    "checkout.expired": "This KHQR code has expired. Generate a new code to continue.",
+    "checkout.newQr": "Generate new QR",
+    "checkout.failed": "Payment was received, but report delivery failed. Save this order reference:",
     "checkout.cancel": "Go back",
-    "checkout.demo": "Prototype — no real payment is taken",
+    "checkout.demo": "Demo mode — no real payment is taken",
 
     /* ── 4 report ──────────────────────── */
     "report.eyebrow": "Step 4 of 4 — Report",
@@ -183,12 +222,17 @@ export const DICT = {
     "report.verdict.pass": "Clean car — no serious issues",
     "report.verdict.fail": "Major collision / salvage — do not buy",
     "report.verdict.warn": "Points to watch before buying",
+    "report.verdict.unknown": "Incomplete records — cannot confirm clean",
 
     "report.meta.vin": "VIN",
     "report.meta.source": "Data source",
+    "report.meta.dataAsOf": "Data as of",
     "report.meta.generated": "Generated",
     "report.meta.ref": "Reference",
     "report.meta.lang": "Report language",
+    "report.note.absence": "No record does not guarantee no event. Records depend on what US states and insurers reported.",
+    "report.summary.source.llm": "Summary source: AI (Claude)",
+    "report.summary.source.template": "Summary source: rule-based template",
 
     "flag.clear": "No records",
 
@@ -196,6 +240,8 @@ export const DICT = {
     "flag.salvage": "Salvage history",
     "flag.flood": "Flood history",
     "flag.odometer": "Odometer history",
+    "flag.airbag": "Airbag deployment",
+    "flag.accident": "Accident history",
     "flag.owners": "Owner count",
     "flag.lien": "Lien status",
 

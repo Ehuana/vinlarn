@@ -1,27 +1,49 @@
 /* ═══════════════════════════════════════════
-   js/app.js — UI state machine & rendering
+   public/js/app.js — UI state machine & rendering
    Flow: search → preview → checkout → report
+   Backed by /api/* Pages Functions.
    ═══════════════════════════════════════════ */
 
 import { initI18n, t, getLang } from "./i18n.js";
-import { normalizeVin, validateVin, fetchVpic } from "./vin-utils.js";
-import { EXAMPLE_VINS, getMockVehicle } from "./mock-data.js";
+import { normalizeVin, validateVin } from "./vin-utils.js";
+import { EXAMPLE_VINS } from "./examples.js";
+import {
+  ApiError,
+  getConfig,
+  getPreview,
+  createCheckout,
+  getOrderStatus,
+  getReport,
+  devConfirm
+} from "./api.js";
+import { renderQrSvg } from "./qr.js";
 
 /* ── constants ──────────────────────────── */
 
-const PRICE = { usd: 2.99, khr: 12000 };
 const LS_RECENT = "vinlarn.recent";
 const LS_UNLOCKED = "vinlarn.unlocked";
+const LS_PENDING = "vinlarn.pending";
 const MAX_RECENT = 5;
-const PAY_WINDOW_SEC = 600;
+const MAX_UNLOCKED = 20;
+const POLL_INTERVAL_MS = 3000;
 
 const state = {
   step: 1,
+  config: {
+    demoMode: false,
+    paymentMode: "mock",
+    price: { usdCents: 399, khr: 16000, currency: "USD" },
+    orderTtlSeconds: 600
+  },
   vin: "",
-  vehicle: null,
-  enriched: null,
+  preview: null,
+  report: null,
+  order: null, // { vin, orderId, token, ref, khqr, amount, expiresAt, paymentMode, status }
   payTimer: null,
-  payEndsAt: 0
+  pollTimer: null,
+  pollInFlight: false,
+  vinLoading: false,
+  vinErrorKey: null
 };
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -30,11 +52,14 @@ const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 const esc = (v) =>
   String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-const usd = (n) => "$" + Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const usdFromCents = (cents) =>
+  "$" + (Number(cents) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const usd = (n) =>
+  "$" + Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const num = (n) => Number(n).toLocaleString("en-US");
 const khr = (n) => num(n) + " ៛";
 
-/* ── storage ────────────────────────────── */
+/* ── storage & migration ────────────────── */
 
 function readJson(key, fallback) {
   try {
@@ -49,12 +74,22 @@ function writeJson(key, value) {
   try {
     localStorage.setItem(key, JSON.stringify(value));
   } catch {
-    /* storage full or blocked — prototype can proceed without it */
+    /* storage full or blocked */
   }
 }
 
-const getRecent = () => readJson(LS_RECENT, []);
-const getUnlocked = () => readJson(LS_UNLOCKED, []);
+function removeStorage(key) {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    /* ignore */
+  }
+}
+
+const getRecent = () => {
+  const raw = readJson(LS_RECENT, []);
+  return Array.isArray(raw) ? raw.filter((r) => r && typeof r.vin === "string") : [];
+};
 
 function addRecent(vin, vehicle) {
   const list = getRecent().filter((r) => r.vin !== vin);
@@ -62,17 +97,70 @@ function addRecent(vin, vehicle) {
   writeJson(LS_RECENT, list.slice(0, MAX_RECENT));
 }
 
-function markUnlocked(vin) {
-  const list = getUnlocked();
-  if (!list.includes(vin)) {
-    list.push(vin);
-    writeJson(LS_UNLOCKED, list);
+/**
+ * Loads vinlarn.unlocked as [{vin, orderId, token, ref, at}].
+ * Migration: drops legacy V1 string entries automatically.
+ */
+function getUnlockedList() {
+  const raw = readJson(LS_UNLOCKED, []);
+  if (!Array.isArray(raw)) {
+    writeJson(LS_UNLOCKED, []);
+    return [];
   }
+  const clean = raw.filter(
+    (entry) =>
+      entry &&
+      typeof entry === "object" &&
+      typeof entry.vin === "string" &&
+      typeof entry.orderId === "string" &&
+      typeof entry.token === "string"
+  );
+  if (clean.length !== raw.length) {
+    writeJson(LS_UNLOCKED, clean.slice(0, MAX_UNLOCKED));
+  }
+  return clean;
 }
 
-const isUnlocked = (vin) => getUnlocked().includes(vin);
+function findUnlocked(vin) {
+  return getUnlockedList().find((u) => u.vin === vin) || null;
+}
 
-/* ── shared render helpers ──────────────── */
+function saveUnlocked({ vin, orderId, token, ref }) {
+  const list = getUnlockedList().filter((u) => u.vin !== vin);
+  list.unshift({ vin, orderId, token, ref, at: Date.now() });
+  writeJson(LS_UNLOCKED, list.slice(0, MAX_UNLOCKED));
+}
+
+function removeUnlocked(vin) {
+  const list = getUnlockedList().filter((u) => u.vin !== vin);
+  writeJson(LS_UNLOCKED, list);
+}
+
+function getPendingOrder() {
+  const p = readJson(LS_PENDING, null);
+  if (!p || typeof p !== "object" || !p.orderId || !p.token || !p.vin) return null;
+  return p;
+}
+
+function savePendingOrder(order) {
+  writeJson(LS_PENDING, {
+    vin: order.vin,
+    orderId: order.orderId,
+    token: order.token,
+    ref: order.ref,
+    khqr: order.khqr,
+    amount: order.amount,
+    expiresAt: order.expiresAt,
+    paymentMode: order.paymentMode,
+    at: Date.now()
+  });
+}
+
+function clearPendingOrder() {
+  removeStorage(LS_PENDING);
+}
+
+/* ── shared helpers ─────────────────────── */
 
 function vehicleName(vehicle) {
   if (!vehicle) return "";
@@ -82,8 +170,39 @@ function vehicleName(vehicle) {
 function specCell(labelKey, value) {
   return `<div class="veh-cell">
     <div class="veh-cell-k">${esc(t(labelKey))}</div>
-    <div class="veh-cell-v">${esc(value || "—")}</div>
+    <div class="veh-cell-v">${esc(value !== null && value !== undefined && value !== "" ? value : "—")}</div>
   </div>`;
+}
+
+function mapApiErrorToKey(err) {
+  if (!(err instanceof ApiError)) return "err.generic";
+  if (err.code === "INVALID_VIN") {
+    return (
+      {
+        length: "search.err.length",
+        chars: "search.err.chars",
+        checkdigit: "search.err.checkdigit"
+      }[err.reason] || "search.err.unknown"
+    );
+  }
+  if (err.code === "NETWORK") return "err.network";
+  if (err.code === "RATE_LIMITED") return "err.rateLimited";
+  if (err.code === "UPSTREAM_UNAVAILABLE") return "err.upstream";
+  if (err.code === "NO_RECORDS") return "err.noRecords";
+  return "err.generic";
+}
+
+function formatDateTime(iso, lang) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return d.toLocaleString(lang === "km" ? "en-GB" : "en-US", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit"
+  });
 }
 
 /* ── navigation ─────────────────────────── */
@@ -106,12 +225,21 @@ function goTo(step) {
   $("#progress").setAttribute("aria-valuenow", String(step));
   window.scrollTo(0, 0);
 
-  if (step !== 3) stopPayTimer();
+  if (step !== 3) {
+    stopPayTimer();
+    stopPolling();
+  }
 }
 
 /* ── search screen ──────────────────────── */
 
 function renderExamples() {
+  const block = $("#examples-block");
+  if (!state.config.demoMode) {
+    block.hidden = true;
+    return;
+  }
+  block.hidden = false;
   const lang = getLang();
   const wrap = $("#example-chips");
   wrap.innerHTML = EXAMPLE_VINS.map(
@@ -125,7 +253,7 @@ function renderExamples() {
 function renderRecent() {
   const card = $("#recent-card");
   const list = $("#recent-list");
-  const recent = getRecent().filter((r) => getMockVehicle(r.vin));
+  const recent = getRecent();
 
   if (!recent.length) {
     card.hidden = true;
@@ -141,24 +269,32 @@ function renderRecent() {
             <span class="recent-vin">${esc(r.vin)}</span>
             <span class="recent-name">${esc(r.name || "")}</span>
           </span>
-          <span class="recent-arrow">${isUnlocked(r.vin) ? "→" : "›"}</span>
+          <span class="recent-arrow">${findUnlocked(r.vin) ? "→" : "›"}</span>
         </button>
       </li>`
     )
     .join("");
 }
 
-function setVinMessage(reason) {
+function setVinErrorKey(key) {
+  state.vinErrorKey = key || null;
   const msg = $("#vin-msg");
   const input = $("#vin-input");
-  if (!reason) {
+  if (!key) {
     msg.textContent = "";
     input.setAttribute("aria-invalid", "false");
     return;
   }
-  const key = { length: "search.err.length", chars: "search.err.chars", checkdigit: "search.err.checkdigit", unknown: "search.err.unknown" }[reason];
-  msg.textContent = key ? t(key) : "";
+  msg.textContent = t(key);
   input.setAttribute("aria-invalid", "true");
+}
+
+function setSubmitLoading(loading) {
+  state.vinLoading = loading;
+  const btn = $("#vin-submit");
+  btn.disabled = loading;
+  btn.classList.toggle("is-loading", loading);
+  btn.textContent = t(loading ? "search.checking" : "search.button");
 }
 
 function updateVinCount() {
@@ -172,16 +308,20 @@ function updateVinCount() {
 /* ── preview screen ─────────────────────── */
 
 function renderPreview() {
-  const v = state.vehicle;
-  const vv = { ...v.vehicle, ...(state.enriched || {}) };
+  const p = state.preview;
+  if (!p) return;
+
+  const vv = p.vehicle || {};
+  const sections = Array.isArray(p.availability?.sections) ? p.availability.sections : [];
+  const price = p.price || state.config.price;
 
   $("#preview-vehicle").innerHTML = `<div class="veh">
     <div class="veh-top">
       <div class="veh-title">
-        <span class="veh-name">${esc(vehicleName(vv))}</span>
-        <span class="veh-vin">${esc(v.vin)}</span>
+        <span class="veh-name">${esc(vehicleName(vv) || p.vin)}</span>
+        <span class="veh-vin">${esc(p.vin)}</span>
       </div>
-      <span class="pill pill-neutral">${esc(v.flags.length)} ${esc(t("preview.findings"))}</span>
+      <span class="pill pill-neutral">${esc(sections.length)} ${esc(t("preview.findings"))}</span>
     </div>
     <div class="veh-grid">
       ${specCell("spec.year", vv.year)}
@@ -189,19 +329,19 @@ function renderPreview() {
       ${specCell("spec.engine", vv.engine)}
       ${specCell("spec.drive", vv.drive)}
       ${specCell("spec.origin", vv.origin)}
-      ${specCell("spec.mileage", num(vv.mileage) + " " + t("odo.miles"))}
+      ${specCell("spec.mileage", vv.mileage !== null && vv.mileage !== undefined ? num(vv.mileage) + " " + t("odo.miles") : "—")}
     </div>
   </div>`;
 
-  $("#preview-count").textContent = String(v.flags.length);
+  $("#preview-count").textContent = String(sections.length);
 
-  $("#preview-locked").innerHTML = v.flags
+  $("#preview-locked").innerHTML = sections
     .map(
-      (f) => `<li>
+      (secKey) => `<li>
         <div class="locked-item">
           <span class="lock-icon" aria-hidden="true">▮</span>
           <span class="locked-text">
-            <span class="locked-name">${esc(t(`flag.${f.key}`))}</span>
+            <span class="locked-name">${esc(t(`flag.${secKey}`))}</span>
             <span class="locked-sub">${esc(t("preview.lockedHint"))}</span>
           </span>
         </div>
@@ -209,111 +349,65 @@ function renderPreview() {
     )
     .join("");
 
-  $("#preview-includes").innerHTML = [1, 2, 3, 4].map((i) => `<li>${esc(t(`preview.include.${i}`))}</li>`).join("");
+  $("#preview-includes").innerHTML = [1, 2, 3, 4, 5]
+    .map((i) => `<li>${esc(t(`preview.include.${i}`))}</li>`)
+    .join("");
 
-  $("#price-usd").textContent = usd(PRICE.usd);
-  $("#price-khr").textContent = khr(PRICE.khr);
+  $("#price-usd").textContent = usdFromCents(price.usdCents);
+  $("#price-khr").textContent = price.khr ? khr(price.khr) : "";
 }
 
-async function openPreview(vin, { skipEnrich = false } = {}) {
-  const vehicle = getMockVehicle(vin);
-  if (!vehicle) {
-    setVinMessage("unknown");
+async function openPreview(vin, previewData = null) {
+  state.vin = vin;
+
+  // If this VIN is already unlocked in localStorage, fetch the report from server
+  const unlocked = findUnlocked(vin);
+  if (unlocked) {
+    try {
+      const rep = await getReport(unlocked.orderId, unlocked.token);
+      state.report = rep;
+      renderReport();
+      goTo(4);
+      return;
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 401 || err.status === 404)) {
+        removeUnlocked(vin);
+      } else {
+        setVinErrorKey(mapApiErrorToKey(err));
+        goTo(1);
+        return;
+      }
+    }
+  }
+
+  let data = previewData;
+  if (!data) {
+    setSubmitLoading(true);
+    try {
+      data = await getPreview(vin);
+    } catch (err) {
+      setVinErrorKey(mapApiErrorToKey(err));
+      goTo(1);
+      return;
+    } finally {
+      setSubmitLoading(false);
+    }
+  }
+
+  if (!data.availability?.hasRecords) {
+    setVinErrorKey("err.noRecords");
     goTo(1);
     return;
   }
 
-  state.vin = vin;
-  state.vehicle = vehicle;
-  state.enriched = null;
-
-  if (isUnlocked(vin)) {
-    renderReport();
-    goTo(4);
-    return;
-  }
-
+  state.preview = data;
+  addRecent(vin, data.vehicle);
+  renderRecent();
   renderPreview();
   goTo(2);
-
-  if (!skipEnrich) enrichVehicle(vin);
-}
-
-async function enrichVehicle(vin) {
-  const decoded = await fetchVpic(vin);
-  if (!decoded || state.vin !== vin || state.step !== 2) return;
-
-  const mock = state.vehicle.vehicle;
-  const sameCar =
-    (!decoded.make || decoded.make.toLowerCase() === String(mock.make).toLowerCase()) &&
-    (!decoded.year || Number(decoded.year) === Number(mock.year));
-
-  if (!sameCar) return;
-
-  state.enriched = {
-    body: decoded.bodyClass || mock.body,
-    engine: decoded.engine || mock.engine,
-    drive: decoded.driveType || mock.drive
-  };
-  renderPreview();
 }
 
 /* ── checkout screen ────────────────────── */
-
-function renderQr(payload) {
-  const host = $("#qr-code");
-  const size = 41;
-  const cells = [];
-  let h = 2166136261;
-
-  for (let i = 0; i < payload.length; i++) {
-    h ^= payload.charCodeAt(i);
-    h = Math.imul(h, 16777619) >>> 0;
-  }
-
-  const inFinder = (x, y) =>
-    (x < 7 && y < 7) || (x >= size - 7 && y < 7) || (x < 7 && y >= size - 7);
-
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      if (inFinder(x, y)) {
-        const lx = x >= size - 7 ? x - (size - 7) : x;
-        const ly = y >= size - 7 ? y - (size - 7) : y;
-        const ring = lx === 0 || lx === 6 || ly === 0 || ly === 6;
-        const core = lx >= 2 && lx <= 4 && ly >= 2 && ly <= 4;
-        if (ring || core) cells.push(`<rect x="${x}" y="${y}" width="1" height="1"/>`);
-        continue;
-      }
-      h ^= h << 13;
-      h ^= h >>> 17;
-      h ^= h << 5;
-      h >>>= 0;
-      if (h % 100 < 46) cells.push(`<rect x="${x}" y="${y}" width="1" height="1"/>`);
-    }
-  }
-
-  host.innerHTML = `<svg viewBox="0 0 ${size} ${size}" role="img" aria-label="KHQR payment code" shape-rendering="crispEdges">
-    <rect width="${size}" height="${size}" fill="#FFFFFF"/>
-    <g fill="#0F172A">${cells.join("")}</g>
-  </svg>`;
-}
-
-function startPayTimer() {
-  stopPayTimer();
-  state.payEndsAt = Date.now() + PAY_WINDOW_SEC * 1000;
-
-  const tick = () => {
-    const left = Math.max(0, Math.round((state.payEndsAt - Date.now()) / 1000));
-    const mm = String(Math.floor(left / 60)).padStart(2, "0");
-    const ss = String(left % 60).padStart(2, "0");
-    const el = $("#pay-timer");
-    if (el) el.textContent = `${mm}:${ss}`;
-    if (left <= 0) stopPayTimer();
-  };
-
-  tick();
-  state.payTimer = setInterval(tick, 1000);
-}
 
 function stopPayTimer() {
   if (state.payTimer) {
@@ -322,16 +416,180 @@ function stopPayTimer() {
   }
 }
 
-function openCheckout() {
-  const ref = "VL-" + Date.now().toString(36).toUpperCase().slice(-6);
+function stopPolling() {
+  if (state.pollTimer) {
+    clearInterval(state.pollTimer);
+    state.pollTimer = null;
+  }
+  state.pollInFlight = false;
+}
 
-  $("#pay-usd").textContent = usd(PRICE.usd);
-  $("#pay-khr").textContent = khr(PRICE.khr);
-  $("#pay-ref").textContent = ref;
-  renderQr(`vinlarn://pay?ref=${ref}&vin=${state.vin}&amount=${PRICE.usd}USD`);
+function startPayTimer(expiresAt) {
+  stopPayTimer();
+  const tick = () => {
+    const left = Math.max(0, Math.round((expiresAt - Date.now()) / 1000));
+    const mm = String(Math.floor(left / 60)).padStart(2, "0");
+    const ss = String(left % 60).padStart(2, "0");
+    const el = $("#pay-timer");
+    if (el) el.textContent = `${mm}:${ss}`;
+    if (left <= 0) {
+      stopPayTimer();
+      if (state.order && state.order.status === "PENDING") {
+        state.order.status = "EXPIRED";
+        renderCheckoutState();
+      }
+    }
+  };
+  tick();
+  state.payTimer = setInterval(tick, 1000);
+}
 
+function renderCheckoutState() {
+  const o = state.order;
+  if (!o) return;
+
+  const statusEl = $("#pay-status");
+  const scanEl = $("#pay-scan");
+  const btn = $("#pay-done");
+  const demoNote = $("#checkout-demo-note");
+
+  demoNote.hidden = o.paymentMode !== "mock";
+
+  statusEl.className = "pay-status";
+  statusEl.hidden = false;
+
+  if (o.status === "PENDING") {
+    scanEl.hidden = false;
+    statusEl.textContent = t("checkout.waiting");
+    btn.disabled = false;
+    btn.classList.remove("is-loading");
+    const canSimulate = state.config.demoMode && o.paymentMode === "mock";
+    btn.textContent = t(canSimulate ? "checkout.simulate" : "checkout.checkStatus");
+  } else if (o.status === "PAID" || o.status === "FULFILLING") {
+    scanEl.hidden = true;
+    statusEl.textContent = t(o.status === "PAID" ? "checkout.received" : "checkout.preparing");
+    btn.disabled = true;
+    btn.classList.add("is-loading");
+    btn.textContent = t("checkout.preparing");
+  } else if (o.status === "EXPIRED") {
+    scanEl.hidden = true;
+    statusEl.classList.add("is-warn");
+    statusEl.textContent = t("checkout.expired");
+    btn.disabled = false;
+    btn.classList.remove("is-loading");
+    btn.textContent = t("checkout.newQr");
+  } else if (o.status === "FAILED") {
+    scanEl.hidden = true;
+    statusEl.classList.add("is-fail");
+    statusEl.textContent = `${t("checkout.failed")} ${o.ref}`;
+    btn.disabled = true;
+    btn.classList.remove("is-loading");
+    btn.textContent = t("checkout.checkStatus");
+  }
+}
+
+function renderCheckoutView(order) {
+  $("#pay-usd").textContent = usdFromCents(order.amount.usdCents);
+  $("#pay-khr").textContent = order.amount.khr ? khr(order.amount.khr) : "";
+  $("#pay-ref").textContent = order.ref;
+  $("#qr-code").innerHTML = renderQrSvg(order.khqr.payload, { quietZone: 4 });
+  renderCheckoutState();
+}
+
+async function pollOrderStatusOnce() {
+  const o = state.order;
+  if (!o || state.step !== 3 || state.pollInFlight) return;
+  state.pollInFlight = true;
+
+  try {
+    const st = await getOrderStatus(o.orderId, o.token);
+    if (!state.order || state.order.orderId !== o.orderId || state.step !== 3) return;
+
+    o.status = st.status;
+    renderCheckoutState();
+
+    if (st.status === "FULFILLED" && st.reportReady) {
+      stopPolling();
+      stopPayTimer();
+      clearPendingOrder();
+      saveUnlocked({ vin: o.vin, orderId: o.orderId, token: o.token, ref: o.ref });
+      const rep = await getReport(o.orderId, o.token);
+      state.report = rep;
+      renderRecent();
+      renderReport();
+      goTo(4);
+      return;
+    }
+
+    if (st.status === "EXPIRED" || st.status === "FAILED") {
+      stopPolling();
+      stopPayTimer();
+      if (st.status === "EXPIRED") clearPendingOrder();
+    }
+  } catch (err) {
+    // Keep polling on transient network hiccups, surface message in status bar
+    if (state.step === 3) {
+      const statusEl = $("#pay-status");
+      statusEl.hidden = false;
+      statusEl.className = "pay-status is-warn";
+      statusEl.textContent = t(mapApiErrorToKey(err));
+    }
+  } finally {
+    state.pollInFlight = false;
+  }
+}
+
+function startPolling() {
+  stopPolling();
+  state.pollTimer = setInterval(pollOrderStatusOnce, POLL_INTERVAL_MS);
+}
+
+async function openCheckout() {
+  const goBtn = $("#go-checkout");
+  if (!state.vin) return;
+
+  goBtn.disabled = true;
+  goBtn.classList.add("is-loading");
+
+  try {
+    const created = await createCheckout(state.vin, getLang());
+    const order = {
+      vin: state.vin,
+      orderId: created.orderId,
+      token: created.accessToken,
+      ref: created.ref,
+      khqr: created.khqr,
+      amount: created.amount,
+      expiresAt: created.expiresAt,
+      paymentMode: created.paymentMode,
+      status: "PENDING"
+    };
+    state.order = order;
+    savePendingOrder(order);
+    renderCheckoutView(order);
+    goTo(3);
+    startPayTimer(order.expiresAt);
+    startPolling();
+  } catch (err) {
+    setVinErrorKey(mapApiErrorToKey(err));
+    goTo(1);
+  } finally {
+    goBtn.disabled = false;
+    goBtn.classList.remove("is-loading");
+  }
+}
+
+async function resumePendingOrder(pending) {
+  state.vin = pending.vin;
+  state.order = {
+    ...pending,
+    status: Date.now() > pending.expiresAt ? "EXPIRED" : "PENDING"
+  };
+  renderCheckoutView(state.order);
   goTo(3);
-  startPayTimer();
+  startPayTimer(state.order.expiresAt);
+  startPolling();
+  await pollOrderStatusOnce();
 }
 
 /* ── report screen ──────────────────────── */
@@ -355,6 +613,10 @@ function renderFlags(v, lang) {
 }
 
 function renderTitleTable(v) {
+  const records = v.title?.records || [];
+  if (!records.length) {
+    return `<p class="locked-hint">${esc(t("flag.clear"))}</p>`;
+  }
   return `<div class="dt-wrap">
     <table class="dt">
       <thead>
@@ -367,14 +629,14 @@ function renderTitleTable(v) {
         </tr>
       </thead>
       <tbody>
-        ${v.title.records
+        ${records
           .map(
             (r) => `<tr>
               <td class="mono">${esc(r.date)}</td>
-              <td>${esc(r.state)}</td>
+              <td>${esc(r.state ?? "—")}</td>
               <td>${esc(r.event)}</td>
-              <td>${esc(r.brand)}</td>
-              <td class="mono">${esc(num(r.odometer))}</td>
+              <td>${esc(r.brand ?? "—")}</td>
+              <td class="mono">${esc(r.odometer !== null && r.odometer !== undefined ? num(r.odometer) : "—")}</td>
             </tr>`
           )
           .join("")}
@@ -384,9 +646,13 @@ function renderTitleTable(v) {
 }
 
 function renderOdometer(v) {
-  const max = Math.max(...v.odometer.map((o) => o.miles), 1);
+  const readings = v.odometer || [];
+  if (!readings.length) {
+    return `<p class="flag-note">${esc(t("flag.clear"))}</p>`;
+  }
+  const max = Math.max(...readings.map((o) => o.miles), 1);
   return `<div class="odo">
-    ${v.odometer
+    ${readings
       .map((o) => {
         const pct = Math.max(2, Math.round((o.miles / max) * 100));
         return `<div class="odo-row ${o.suspect ? "is-bad" : ""}">
@@ -399,18 +665,43 @@ function renderOdometer(v) {
   </div>`;
 }
 
+function renderAuctionSection(v) {
+  if (!v.auction) return "";
+  return `<div class="rep-section">
+    <p class="rep-section-title">${esc(t("report.section.auction"))}</p>
+    <div class="card">
+      <div class="veh-grid">
+        ${specCell("auction.condition", v.auction.condition)}
+        ${specCell("auction.lastSale", v.auction.lastSalePrice !== null && v.auction.lastSalePrice !== undefined ? usd(v.auction.lastSalePrice) : "—")}
+        ${specCell("auction.photos", v.auction.photoCount !== null && v.auction.photoCount !== undefined ? String(v.auction.photoCount) : "—")}
+        ${specCell("auction.saleDate", v.auction.lastSaleDate)}
+      </div>
+    </div>
+  </div>`;
+}
+
 function renderReport() {
-  const v = state.vehicle;
+  const v = state.report;
   if (!v) return;
 
   const lang = getLang();
-  const vv = v.vehicle;
-  const verdictKey = { pass: "report.verdict.pass", fail: "report.verdict.fail", warn: "report.verdict.warn" }[v.verdict];
-  const icon = { pass: "✓", fail: "!", warn: "!" }[v.verdict];
-  const ref = "VL-" + v.vin.slice(-5);
-  const generated = new Date().toLocaleString(lang === "km" ? "en-GB" : "en-US", {
-    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit"
-  });
+  const vv = v.vehicle || {};
+  const verdictKey =
+    {
+      pass: "report.verdict.pass",
+      fail: "report.verdict.fail",
+      warn: "report.verdict.warn",
+      unknown: "report.verdict.unknown"
+    }[v.verdict] || "report.verdict.unknown";
+  const icon = { pass: "✓", fail: "!", warn: "!", unknown: "?" }[v.verdict] || "?";
+  const ref = v.meta?.orderRef || "—";
+  const generated = formatDateTime(v.meta?.generatedAt, lang);
+  const dataAsOf = formatDateTime(v.dataAsOf, lang);
+  const summarySourceKey =
+    v.summary?.source === "llm" ? "report.summary.source.llm" : "report.summary.source.template";
+
+  const mileageStr =
+    vv.mileage !== null && vv.mileage !== undefined ? num(vv.mileage) + " " + t("odo.miles") : "—";
 
   $("#report-body").innerHTML = `
     <div class="panel-head rep-head">
@@ -422,7 +713,7 @@ function renderReport() {
       <span class="rep-banner-icon" aria-hidden="true">${esc(icon)}</span>
       <span class="rep-banner-body">
         <span class="rep-banner-title">${esc(t(verdictKey))}</span>
-        <span class="rep-banner-sub">${esc(vehicleName(vv))} · ${esc(v.vin)}</span>
+        <span class="rep-banner-sub">${esc(vehicleName(vv) || v.vin)} · ${esc(v.vin)}</span>
       </span>
     </div>
 
@@ -430,13 +721,13 @@ function renderReport() {
       <div class="veh">
         <div class="veh-grid">
           ${specCell("spec.make", vv.make)}
-          ${specCell("spec.model", vv.model + (vv.trim ? " " + vv.trim : ""))}
+          ${specCell("spec.model", [vv.model, vv.trim].filter(Boolean).join(" ") || null)}
           ${specCell("spec.year", vv.year)}
           ${specCell("spec.body", vv.body)}
           ${specCell("spec.engine", vv.engine)}
           ${specCell("spec.drive", vv.drive)}
           ${specCell("spec.origin", vv.origin)}
-          ${specCell("spec.mileage", num(vv.mileage) + " " + t("odo.miles"))}
+          ${specCell("spec.mileage", mileageStr)}
         </div>
       </div>
     </div>
@@ -451,7 +742,7 @@ function renderReport() {
     <div class="rep-section">
       <p class="rep-section-title">
         <span>${esc(t("report.section.title"))}</span>
-        <span class="mono">${esc(v.title.state)}</span>
+        <span class="mono">${esc(v.title?.state || "—")}</span>
       </p>
       <div class="card card-flush">${renderTitleTable(v)}</div>
     </div>
@@ -459,33 +750,27 @@ function renderReport() {
     <div class="rep-section">
       <p class="rep-section-title">
         <span>${esc(t("report.section.odometer"))}</span>
-        <span><span class="mono">${esc(num(v.vehicle.mileage))}</span> ${esc(t("odo.miles"))}</span>
+        <span>${vv.mileage !== null && vv.mileage !== undefined ? `<span class="mono">${esc(num(vv.mileage))}</span> ${esc(t("odo.miles"))}` : "—"}</span>
       </p>
       <div class="card">${renderOdometer(v)}</div>
     </div>
 
-    <div class="rep-section">
-      <p class="rep-section-title">${esc(t("report.section.auction"))}</p>
-      <div class="card">
-        <div class="veh-grid">
-          ${specCell("auction.condition", v.auction.condition)}
-          ${specCell("auction.lastSale", usd(v.auction.lastSalePrice))}
-          ${specCell("auction.photos", String(v.auction.photoCount))}
-          ${specCell("auction.saleDate", v.auction.lastSaleDate)}
-        </div>
-      </div>
-    </div>
+    ${renderAuctionSection(v)}
 
     <div class="rep-section">
       <p class="rep-section-title">${esc(t("report.section.summary"))}</p>
       <div class="card">
-        <p class="summary-text">${esc(v.summary[lang] ?? v.summary.en)}</p>
+        <p class="summary-text">${esc(v.summary?.[lang] ?? v.summary?.en ?? "")}</p>
+        <p class="summary-source">${esc(t(summarySourceKey))}</p>
       </div>
     </div>
+
+    <p class="rep-note">${esc(t("report.note.absence"))}</p>
 
     <div class="rep-meta">
       <div class="rep-meta-row"><span>${esc(t("report.meta.vin"))}</span><span class="mono">${esc(v.vin)}</span></div>
       <div class="rep-meta-row"><span>${esc(t("report.meta.source"))}</span><span class="mono">${esc(v.source)}</span></div>
+      <div class="rep-meta-row"><span>${esc(t("report.meta.dataAsOf"))}</span><span class="mono">${esc(dataAsOf)}</span></div>
       <div class="rep-meta-row"><span>${esc(t("report.meta.ref"))}</span><span class="mono">${esc(ref)}</span></div>
       <div class="rep-meta-row"><span>${esc(t("report.meta.generated"))}</span><span class="mono">${esc(generated)}</span></div>
     </div>
@@ -498,31 +783,86 @@ function renderReport() {
 
 /* ── event wiring ───────────────────────── */
 
-function submitVin(rawVin) {
+async function submitVin(rawVin) {
+  if (state.vinLoading) return;
   const raw = rawVin ?? $("#vin-input").value;
   const result = validateVin(raw);
 
   if (!result.ok) {
-    setVinMessage(result.reason);
+    setVinErrorKey(`search.err.${result.reason}`);
     $("#vin-input").focus();
     return;
   }
 
-  setVinMessage(null);
+  setVinErrorKey(null);
   $("#vin-input").value = result.vin;
+  updateVinCount();
 
-  const vehicle = getMockVehicle(result.vin);
-  if (!vehicle) {
-    setVinMessage("unknown");
+  // If already unlocked locally, openPreview handles fetching the report directly
+  if (findUnlocked(result.vin)) {
+    await openPreview(result.vin);
     return;
   }
 
-  addRecent(result.vin, vehicle.vehicle);
-  openPreview(result.vin);
+  setSubmitLoading(true);
+  try {
+    const preview = await getPreview(result.vin);
+    if (!preview.availability?.hasRecords) {
+      setVinErrorKey("err.noRecords");
+      return;
+    }
+    await openPreview(result.vin, preview);
+  } catch (err) {
+    setVinErrorKey(mapApiErrorToKey(err));
+  } finally {
+    setSubmitLoading(false);
+  }
 }
 
-function init() {
+async function handlePayAction() {
+  const o = state.order;
+  if (!o) return;
+
+  if (o.status === "EXPIRED") {
+    clearPendingOrder();
+    await openCheckout();
+    return;
+  }
+
+  if (state.config.demoMode && o.paymentMode === "mock") {
+    const btn = $("#pay-done");
+    btn.disabled = true;
+    btn.classList.add("is-loading");
+    try {
+      await devConfirm(o.orderId, o.token);
+      o.status = "PAID";
+      renderCheckoutState();
+      await pollOrderStatusOnce();
+    } catch (err) {
+      const statusEl = $("#pay-status");
+      statusEl.hidden = false;
+      statusEl.className = "pay-status is-warn";
+      statusEl.textContent = t(mapApiErrorToKey(err));
+      btn.disabled = false;
+      btn.classList.remove("is-loading");
+    }
+  } else {
+    await pollOrderStatusOnce();
+  }
+}
+
+async function init() {
   initI18n();
+  // Trigger localStorage migration early
+  getUnlockedList();
+
+  try {
+    state.config = await getConfig();
+  } catch {
+    // Server down at boot: keep defaults, hide demo chips until reachable
+    state.config.demoMode = false;
+  }
+
   renderExamples();
   renderRecent();
   updateVinCount();
@@ -538,7 +878,7 @@ function init() {
       input.setSelectionRange(cleaned.length, cleaned.length);
     }
     updateVinCount();
-    if (input.getAttribute("aria-invalid") === "true") setVinMessage(null);
+    if (input.getAttribute("aria-invalid") === "true") setVinErrorKey(null);
   });
 
   form.addEventListener("submit", (e) => {
@@ -566,14 +906,7 @@ function init() {
   });
 
   $("#go-checkout").addEventListener("click", openCheckout);
-
-  $("#pay-done").addEventListener("click", () => {
-    if (!state.vin) return;
-    markUnlocked(state.vin);
-    stopPayTimer();
-    renderReport();
-    goTo(4);
-  });
+  $("#pay-done").addEventListener("click", handlePayAction);
 
   document.addEventListener("click", (e) => {
     const back = e.target.closest("[data-back]");
@@ -583,8 +916,12 @@ function init() {
         renderRecent();
         goTo(1);
       } else if (target === "preview") {
-        renderPreview();
-        goTo(2);
+        if (state.preview) {
+          renderPreview();
+          goTo(2);
+        } else {
+          goTo(1);
+        }
       }
       return;
     }
@@ -592,10 +929,11 @@ function init() {
     if (e.target.closest("#report-new")) {
       $("#vin-input").value = "";
       updateVinCount();
-      setVinMessage(null);
+      setVinErrorKey(null);
       renderRecent();
       state.vin = "";
-      state.vehicle = null;
+      state.preview = null;
+      state.report = null;
       goTo(1);
       $("#vin-input").focus();
       return;
@@ -609,9 +947,18 @@ function init() {
   document.addEventListener("vinlarn:langchange", () => {
     renderExamples();
     renderRecent();
-    if (state.step === 2 && state.vehicle) renderPreview();
-    if (state.step === 4 && state.vehicle) renderReport();
+    if (state.vinLoading) $("#vin-submit").textContent = t("search.checking");
+    if (state.vinErrorKey) $("#vin-msg").textContent = t(state.vinErrorKey);
+    if (state.step === 2 && state.preview) renderPreview();
+    if (state.step === 3 && state.order) renderCheckoutState();
+    if (state.step === 4 && state.report) renderReport();
   });
+
+  // Resume pending checkout after page reload
+  const pending = getPendingOrder();
+  if (pending) {
+    await resumePendingOrder(pending);
+  }
 }
 
 init();

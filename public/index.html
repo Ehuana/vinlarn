@@ -70,7 +70,7 @@
         <button class="btn btn-primary" type="submit" id="vin-submit" data-i18n="search.button"></button>
       </form>
 
-      <div class="block">
+      <div class="block" id="examples-block">
         <p class="eyebrow" data-i18n="search.examples"></p>
         <div class="chips" id="example-chips"></div>
       </div>
@@ -112,7 +112,7 @@
         <div class="price-row">
           <div>
             <p class="eyebrow" data-i18n="preview.priceLabel"></p>
-            <p class="price mono"><span id="price-usd">$2.99</span><span class="price-alt" id="price-khr">12,000 ៛</span></p>
+            <p class="price mono"><span id="price-usd">—</span><span class="price-alt" id="price-khr"></span></p>
           </div>
           <span class="pill pill-neutral" data-i18n="preview.oneTime"></span>
         </div>
@@ -137,8 +137,8 @@
           <span class="qr-badge mono">KHQR</span>
         </div>
 
-        <p class="pay-amount mono"><span id="pay-usd">$2.99</span></p>
-        <p class="pay-khr" id="pay-khr">12,000 ៛</p>
+        <p class="pay-amount mono"><span id="pay-usd">—</span></p>
+        <p class="pay-khr" id="pay-khr"></p>
 
         <div class="pay-rows">
           <div class="pay-row">
@@ -151,13 +151,14 @@
           </div>
         </div>
 
-        <p class="pay-scan" data-i18n="checkout.scan"></p>
+        <p class="pay-scan" id="pay-scan" data-i18n="checkout.scan"></p>
+        <p class="pay-status" id="pay-status" role="status" aria-live="polite" hidden></p>
 
         <button class="btn btn-primary" type="button" id="pay-done" data-i18n="checkout.paid"></button>
         <button class="btn btn-ghost" type="button" data-back="preview" data-i18n="checkout.cancel"></button>
       </div>
 
-      <p class="demo-note" data-i18n="checkout.demo"></p>
+      <p class="demo-note" id="checkout-demo-note" data-i18n="checkout.demo" hidden></p>
     </section>
 
     <!-- ══ 4 · REPORT ══ -->

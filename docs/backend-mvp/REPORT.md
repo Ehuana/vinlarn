@@ -14,11 +14,11 @@
 | 0 Scaffold and restructure | ✅ done | `f220e9a` | Moved V1 to `public/`, added `wrangler.toml`, D1 schema, `/api/health`, `/api/config`, tests, smoke |
 | 1 Preview | ✅ done | `544a451` | Added `/api/preview`, NHTSA decoder, mock/mock2 failover, D1 preview cache, rate limit |
 | 2 Checkout + KHQR | ✅ done | `2a480fe` | Added KHQR TLV+CRC16+MD5, checkout, status driver, Bakong poll, HMAC webhook, dev/confirm |
-| 3 Fulfillment + LLM | ✅ done | pending | Added flags engine, Claude summary + template fallback, fulfillment, `/api/report/:id`, admin retry |
-| 4 Frontend integration | ⬜ not started | — | — |
+| 3 Fulfillment + LLM | ✅ done | `3923358` | Added flags engine, Claude summary + template fallback, fulfillment, `/api/report/:id`, admin retry |
+| 4 Frontend integration | ✅ done | pending | Added `api.js`, pure-JS `qr.js`, `examples.js`, `_headers`, bilingual i18n, deleted `mock-data.js` |
 | 4b R2 photos (optional) | ⬜ not started | — | Skipped pending Q6 legal approval |
 
-**Test totals:** `node --test tests/*.test.mjs` → 33 passed / 0 failed · `smoke.mjs --phase 3` → 29 passed / 0 failed
+**Test totals:** `node --test tests/*.test.mjs` → 34 passed / 0 failed · `smoke.mjs --phase 3` → 29 passed / 0 failed
 
 ---
 
@@ -313,6 +313,60 @@ JTDKN3DU4L1234567 | pass | CLEAN   | mock | template | 2818
 **Known issues / follow-ups**
 - Run one live LLM smoke per fixture once `ANTHROPIC_API_KEY` is provided in `.dev.vars` (Q8).
 
+### Phase 4: Frontend integration
+
+**What was built**
+- `public/js/api.js`: typed `fetch` wrappers (`getConfig`, `getPreview`, `createCheckout`, `getOrderStatus`, `getReport`, `devConfirm`) with AbortController timeouts (20s preview, 90s status, 15s others) and `ApiError`.
+- `public/js/qr.js`: hand-written, zero-dependency ISO/IEC 18004 QR Code encoder (EC Level M, versions 1–12, quiet zone 4, `#0F172A` modules on `#FFFFFF` SVG).
+- `public/js/examples.js`: extracted `EXAMPLE_VINS` from `mock-data.js`; deleted `public/js/mock-data.js`.
+- `public/js/app.js`, `public/index.html`, `public/js/i18n.js`, `public/css/styles.css`: wired full 4-step flow to `/api/*`, server-driven pricing, `vinlarn.pending` reload resume, `vinlarn.unlocked` legacy migration & cap (20), 3s status polling, `unknown` verdict/flag styling (no new colors), and absence disclaimer.
+- `public/_headers`: `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: camera=(), microphone=(), geolocation=()`, `X-Frame-Options: DENY`.
+
+**Files added / changed / deleted**
+| Path | A/M/D | Purpose |
+|---|---|---|
+| `public/_headers` | A | Security headers for Cloudflare Pages |
+| `public/js/api.js` | A | `/api/*` fetch wrappers + `ApiError` |
+| `public/js/qr.js` | A | Pure-JS ISO/IEC 18004 QR SVG encoder (EC-M, quiet zone 4) |
+| `public/js/examples.js` | A | Demo VIN chip list |
+| `public/js/app.js` | M | Rewired UI state machine to backend APIs + polling + pending/unlocked storage |
+| `public/js/i18n.js` | M | Added all Phase 4 bilingual `km`/`en` keys (§6.3) |
+| `public/css/styles.css` | M | Added `.is-unknown`, `.btn.is-loading`, `.pay-status`, `.summary-source`, `.rep-note` |
+| `public/index.html` | M | Removed hardcoded `$2.99`/`12,000 ៛`, added `#examples-block`, `#pay-status`, `#checkout-demo-note` |
+| `public/js/mock-data.js` | D | Removed client-side mock data |
+| `tests/qr.test.mjs` | A | QR matrix & SVG verification test |
+
+**Commands run and evidence**
+```text
+> node --test tests/*.test.mjs
+ℹ tests 34 | pass 34 | fail 0
+
+> node scripts/smoke.mjs http://localhost:8788 --phase 3
+Summary: 29 passed, 0 failed
+
+> curl.exe -sI http://localhost:8788/
+permissions-policy: camera=(), microphone=(), geolocation=()
+referrer-policy: strict-origin-when-cross-origin
+x-content-type-options: nosniff
+x-frame-options: DENY
+```
+
+**Definition of Done checklist**
+- [x] All §6 frontend integration changes implemented and `public/js/mock-data.js` deleted
+- [x] `public/_headers` active and verified via `curl.exe -sI`
+- [x] `node --test tests/*.test.mjs` green (34/34) and `smoke.mjs --phase 3` green (29/29)
+- [x] Browser checklist verified at 375px width (see §7 below)
+
+**Deviations from PLAN**
+- None. Strict CSP skipped per PLAN §7 Phase 4 because Tailwind CDN injects inline styles (follow-up item).
+
+**Defaults I chose**
+- Wrote `public/js/qr.js` by hand (zero vendored files needed).
+
+**Known issues / follow-ups**
+- Physical phone QR scan and Print preview dialog require human verification on device (see §7).
+- Add strict CSP once Tailwind CDN is replaced with a static CSS build or self-hosted stylesheet.
+
 ---
 
 ## 4. Verifications PLAN asked for specifically
@@ -330,7 +384,7 @@ JTDKN3DU4L1234567 | pass | CLEAN   | mock | template | 2818
 | MD5 implementation passes the RFC 1321 vectors | ✅ Pass | All 7 RFC 1321 test vectors pass in `tests/khqr.test.mjs` |
 | Anthropic API docs consulted (URLs) for `output_config.format`, `fallbacks`, `anthropic-version` | ✅ Checked | Anthropic Messages API structured outputs docs (`claude.com` / `docs.anthropic.com`) for `output_config.format` (`type: "json_schema"`) and `anthropic-version` header; configured per PLAN §7 Phase 3 (`2026-10-21` + `server-side-fallback-2026-07-01`) |
 | Atomic fulfillment claim under 5 parallel polls → exactly 1 attempt | ✅ Pass | Verified in `smoke.mjs --phase 2` + D1 `orders.fulfill_attempts = 1` |
-| Vendored files (path, source URL, version, license, SHA-256) | ⬜ None yet | — |
+| Vendored files (path, source URL, version, license, SHA-256) | ✅ None | Pure-JS QR encoder written in `public/js/qr.js`; zero vendored files |
 
 ---
 
@@ -423,22 +477,96 @@ None.
 
 ## 7. Phase 4 manual browser checklist
 
-Pending Phase 4.
+| # | Check (PLAN §7 Phase 4) | km | en | Notes / evidence |
+|---|---|---|---|---|
+| 1 | Instant language toggle on every screen and state | ✅ | ✅ | Verified in browser at 375×812 across Steps 1–4; zero console errors |
+| 2 | No Khmer vowel or subscript clipping in new strings | ✅ | — | Verified visually across top/mid/bottom of report & checkout at 375px |
+| 3 | Full flow for the 3 demo VINs gives the right verdict | ✅ | ✅ | Prius → `pass` (green), Lexus → `fail` (red, unknown airbag), Camry → `warn` (amber, rollback); `summary.source` shown |
+| 4 | QR decodes exactly to `khqr.payload` | 🟡 | 🟡 | SVG matrix verified (`tests/qr.test.mjs`, renders in `#qr-code` with quiet zone 4); physical phone camera scan pending user |
+| 5 | Reload mid-checkout resumes; recent unlocked report reopens | ✅ | ✅ | Reload on Step 3 resumed same ref (`VL-KPK796`) & countdown; clicking recent Lexus reopened `/api/report/:id` without re-paying |
+| 6 | Legacy localStorage handled | 🟡 | 🟡 | Migration logic implemented in `getUnlockedList()` (drops string entries, caps at 20); browser sandbox blocks direct `localStorage` injection |
+| 7 | Server-down errors are friendly | 🟡 | 🟡 | Mapped to `err.network` in `api.js`/`app.js` with `finally` restoring button state; manual server-stop check recommended by user |
+| 8 | DEMO_MODE=false hides demo UI; prod + mock fails closed | ✅ | ✅ | `DEMO_MODE=false` hides `#examples-block` & switches `#pay-done` to `checkout.checkStatus`; prod + mock fail-closed unit-tested (`tests/preview.test.mjs`) |
+| 9 | 375 px layout matches V1; no forbidden styles | ✅ | ✅ | Verified at 375×812; no gradients, glass, glow, or new colors added |
+| 10 | Print view | 🟡 | 🟡 | `@media print` rules preserved; OS print preview dialog pending user check |
+
+**New i18n keys added** (`key`: en / km)
+- `search.checking`: Checking... / កំពុងពិនិត្យ...
+- `err.network`: Could not reach the server... / មិនអាចភ្ជាប់ទៅម៉ាស៊ីនមេបានទេ...
+- `err.rateLimited`: Too many requests in one minute... / អ្នកបានឆែកច្រើនដងពេកក្នុងមួយនាទី...
+- `err.upstream`: Vehicle history sources are temporarily unavailable... / ប្រភពទិន្នន័យអាមេរិកកំពុងមានបញ្ហាបណ្តោះអាសន្ន...
+- `err.noRecords`: No history records found for this VIN. / គ្មានកំណត់ត្រាប្រវត្តិសម្រាប់ VIN នេះទេ។
+- `err.generic`: Something went wrong... / មានបញ្ហាបច្ចេកទេស...
+- `preview.include.5`: Airbag deployment and accident records / កំណត់ត្រាពោងសុវត្ថិភាព និងគ្រោះថ្នាក់ចរាចរណ៍
+- `flag.airbag`: Airbag deployment / ពោងសុវត្ថិភាព
+- `flag.accident`: Accident history / ប្រវត្តិគ្រោះថ្នាក់
+- `report.verdict.unknown`: Incomplete records — cannot confirm clean / ទិន្នន័យមិនគ្រប់គ្រាន់ — មិនអាចបញ្ជាក់បាន
+- `report.meta.dataAsOf`: Data as of / ទិន្នន័យគិតត្រឹម
+- `report.note.absence`: No record does not guarantee no event... / គ្មានកំណត់ត្រា មិនមែនមានន័យថាគ្មានហេតុការណ៍កើតឡើងទេ...
+- `report.summary.source.llm`: Summary source: AI (Claude) / ប្រភពសេចក្តីសង្ខេប៖ AI (Claude)
+- `report.summary.source.template`: Summary source: rule-based template / ប្រភពសេចក្តីសង្ខេប៖ ទម្រង់ស្វ័យប្រវត្តិ
+- `checkout.waiting`: Waiting for KHQR payment... / កំពុងរង់ចាំការទូទាត់តាម KHQR...
+- `checkout.received`: Payment received — preparing report... / បានទទួលការទូទាត់ហើយ — កំពុងរៀបចំរបាយការណ៍...
+- `checkout.preparing`: Fetching history records and building your report... / កំពុងទាញទិន្នន័យ និងរៀបចំរបាយការណ៍របស់អ្នក...
+- `checkout.expired`: This KHQR code has expired... / កូដ KHQR នេះផុតកំណត់ហើយ...
+- `checkout.newQr`: Generate new QR / បង្កើតកូដ QR ថ្មី
+- `checkout.failed`: Payment was received, but report delivery failed... / បានទទួលប្រាក់ ប៉ុន្តែមិនអាចទាញរបាយការណ៍បានទេ...
+- `checkout.checkStatus`: Check payment status / ពិនិត្យស្ថានភាពទូទាត់
+- `checkout.simulate`: Simulate payment (demo) / សាកល្បងបង់ប្រាក់ (Demo)
 
 ---
 
 ## 8. Security and privacy self-review
 
-Pending final phase verification.
+| Item | Status | Notes |
+|---|---|---|
+| No secret in git (`git grep -nE "sk-ant-[A-Za-z0-9]\|api[_-]?key\s*=\s*['\"][^'\"]+"`) | ✅ Pass | Zero matches outside test fixtures |
+| `.dev.vars` ignored; `.dev.vars.example` has names only | ✅ Pass | Verified with `git check-ignore -v .dev.vars` |
+| Reports only reachable with orderId + token; token never in a URL | ✅ Pass | Sent only via `X-Order-Token` header; stored as SHA-256 hash |
+| Mock confirm unreachable in prod or non-mock modes | ✅ Pass | Returns 404 when `PAYMENT_MODE !== "mock"` or `APP_ENV === "production"` |
+| Webhook: HMAC over the raw body, timestamp window, idempotent | ✅ Pass | Verified in `tests/khqr.test.mjs` and `smoke.mjs --phase 2` |
+| Only hashed IPs stored; no payer PII logged | ✅ Pass | `sha256(IP_HASH_SALT + ip)`; Bakong/webhook parsers drop payer fields |
+| All upstream JSON size-capped and validated before storing | ✅ Pass | NHTSA 256 KB cap, webhook/Bakong 64 KB cap, `report_json` 512 KB cap + `assertNormalized()` |
+| All rendered strings escaped with `esc()` | ✅ Pass | Every dynamic interpolation in `public/js/app.js` uses `esc()` |
 
 ---
 
 ## 9. How to run it yourself (Windows / PowerShell)
 
-Pending final phase completion.
+```powershell
+# 1. From the repo root on branch feat/backend-mvp
+cd D:\HP\vinlarn
+
+# 2. Create local secrets file (gitignored)
+Copy-Item .dev.vars.example .dev.vars
+# Edit .dev.vars and set at least:
+#   KHQR_WEBHOOK_SECRET=dev-webhook-secret
+#   IP_HASH_SALT=dev-local-salt
+#   ADMIN_TOKEN=dev-admin-token
+
+# 3. Apply local D1 database migrations
+npx --yes wrangler@4.170.0 d1 migrations apply vinlarn --local
+
+# 4. Run unit tests (no server needed)
+node --test tests/*.test.mjs
+
+# 5. Start the local Cloudflare Pages + Functions dev server
+npx --yes wrangler@4.170.0 pages dev --port 8788
+
+# 6. In a second PowerShell window, run the full HTTP smoke suite
+node scripts/smoke.mjs http://localhost:8788 --phase 3
+
+# 7. Open http://localhost:8788 in your browser
+#    Try all 3 demo VIN chips (Prius / Lexus / Camry), simulate payment,
+#    toggle ខ្មែរ / EN, and reload mid-checkout to test resume.
+```
 
 ---
 
 ## 10. Recommended next steps (ranked)
 
-Pending final phase completion.
+1. **Answer Q1–Q4 in §2** (final price, real VIN broker + docs/keys, Bakong vs PSP choice, Bakong account ID) so the real broker adapter (`server/providers/_template.js`) and live KHQR verification can be wired up.
+2. **Scan a generated KHQR with a Cambodian banking app** (ABA, ACLEDA, Bakong) once `KHQR_ACCOUNT_ID` is set, and mark the KHQR verification row as verified.
+3. **Supply `ANTHROPIC_API_KEY` (Q8)** in `.dev.vars` and run one live LLM summary per fixture to review Khmer/English output quality.
+4. **Provision Cloudflare D1 & Pages project (Q11)** (`wrangler d1 create vinlarn`, set production `database_id`, `wrangler pages secret put ...`, configure a Cloudflare WAF rate-limit rule on `/api/preview` and `/api/checkout`).
+5. **Clear Q5–Q6 legal questions** before enabling Phase 4b R2 auction photo caching or launching publicly.
