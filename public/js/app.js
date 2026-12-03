@@ -212,7 +212,8 @@ function mapApiErrorToKey(err) {
       {
         length: "search.err.length",
         chars: "search.err.chars",
-        checkdigit: "search.err.checkdigit"
+        checkdigit: "search.err.checkdigit",
+        notfound: "search.err.notfound"
       }[err.reason] || "search.err.unknown"
     );
   }
@@ -449,7 +450,9 @@ function renderPreview() {
         <span class="veh-name">${esc(vehicleName(vv) || p.vin)}</span>
         <span class="veh-vin-row"><span class="veh-vin">${esc(p.vin)}</span>${copyBtn(p.vin, "report.copyVin")}</span>
       </div>
-      <span class="pill pill-accent">${esc(sections.length)} ${esc(t("preview.findings"))}</span>
+      ${p.availability?.source === "nhtsa"
+        ? `<span class="pill pill-neutral">${esc(t("preview.sourceNhtsa"))}</span>`
+        : `<span class="pill pill-accent">${esc(sections.length)} ${esc(t("preview.findings"))}</span>`}
     </div>
     <div class="spec-grid">
       ${specCell("spec.year", vv.year)}
@@ -525,7 +528,7 @@ async function openPreview(vin, previewData = null) {
     }
   }
 
-  if (!data.availability?.hasRecords) {
+  if (data.availability?.hasRecords === false) {
     const name = vehicleName(data.vehicle);
     if (name) setVinErrorKey("err.noRecordsFor", { vehicle: name });
     else setVinErrorKey("err.noRecords");
@@ -534,6 +537,7 @@ async function openPreview(vin, previewData = null) {
   }
 
   state.preview = data;
+  $("#checkout-notice").hidden = true; // reset per VIN; survives a language switch
   addRecent(vin, data.vehicle);
   renderRecent();
   renderPreview();
@@ -719,9 +723,23 @@ function startPolling() {
   state.pollTimer = setInterval(pollOrderStatusOnce, POLL_INTERVAL_MS);
 }
 
+function showLiveNotice() {
+  const notice = $("#checkout-notice");
+  notice.hidden = false;
+  replayClass(notice, "is-entering");
+  haptic("warn");
+  notice.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+
 async function openCheckout() {
   const goBtn = $("#go-checkout");
   if (!state.vin) return;
+
+  // Real VIN with no live broker: no order, no KHQR, just a clear notice.
+  if (state.preview?.vin === state.vin && state.preview.reportAvailable === false) {
+    showLiveNotice();
+    return;
+  }
 
   setBtn(goBtn, { loading: true });
 
@@ -745,6 +763,10 @@ async function openCheckout() {
     startPayTimer(order.expiresAt);
     startPolling();
   } catch (err) {
+    if (err instanceof ApiError && err.code === "REPORTS_NOT_CONNECTED") {
+      showLiveNotice();
+      return;
+    }
     setVinErrorKey(mapApiErrorToKey(err));
     goTo(1);
   } finally {
@@ -1123,6 +1145,7 @@ function mountStaticIcons() {
   $("#vin-clear").innerHTML = icon("clear");
   $("#vin-paste").innerHTML = icon("paste");
   $("#copy-ref").innerHTML = icon("copy", "ico-sm");
+  $("#checkout-notice").insertAdjacentHTML("afterbegin", icon("info", "ico-sm"));
   $("#save-qr").innerHTML = `${icon("download")}<span data-i18n="checkout.saveQr"></span>`;
   $$("[data-back]").forEach((b) => {
     const key = b.getAttribute("data-i18n");

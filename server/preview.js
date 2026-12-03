@@ -6,8 +6,8 @@
 
 import { validateVin } from "./vin.js";
 import { ApiError } from "./http.js";
-import { decodeVinNhtsa, mergeVehicleFields } from "./nhtsa.js";
-import { checkAvailabilityWithFailover } from "./providers/index.js";
+import { decodeVinNhtsa, decodeVinNhtsaChecked, mergeVehicleFields } from "./nhtsa.js";
+import { checkAvailabilityWithFailover, isDemoVin, liveReportsAvailable } from "./providers/index.js";
 import { PREVIEW_SECTIONS } from "./providers/contract.js";
 import {
   getAnyPreview as dbGetAnyPreview,
@@ -83,22 +83,55 @@ function buildPreviewFromStoredReport(vin, reportRow, config) {
       sections: [...PREVIEW_SECTIONS],
       source: "report_cache"
     },
+    reportAvailable: true,
+    price: priceBlock(config)
+  };
+}
+
+function previewFromCacheRow(vin, row, config, reportAvailable) {
+  const decoded = row.decoded_json ? JSON.parse(row.decoded_json) : null;
+  return {
+    vin,
+    cached: true,
+    vehicle: sanitizePreviewVehicle(decoded),
+    availability: JSON.parse(row.availability_json),
+    reportAvailable,
     price: priceBlock(config)
   };
 }
 
 /**
+ * Free preview. Three paths:
+ *
+ * 1. Demo VIN (one of the 3 fixtures, demo mode on): NHTSA + the provider
+ *    chain, exactly as before. Checkout and the demo report work end to end.
+ * 2. Not a real vehicle: valid check digit, but NHTSA has no make or model
+ *    year for it -> 400 INVALID_VIN (reason "notfound"). Checkout is blocked
+ *    because checkout builds the same preview first.
+ * 3. Real vehicle: NHTSA specs. If a live broker is connected, its record
+ *    counts too; otherwise `availability.hasRecords` is null (unknown) and
+ *    `reportAvailable` is false, so checkout explains that paid reports are
+ *    not connected yet instead of taking money it cannot fulfil.
+ *
  * @param {string} rawVin
- * @param {{ config: object, db: any, log: (entry: object) => void, now?: number }} ctx
+ * @param {{ config: object, db: any, log?: (entry: object) => void, now?: number,
+ *           fetchImpl?: typeof fetch, registry?: Record<string, any> }} ctx
  */
-export async function getOrBuildPreview(rawVin, { config, db, log = () => {}, now = Date.now() }) {
+export async function getOrBuildPreview(
+  rawVin,
+  { config, db, log = () => {}, now = Date.now(), fetchImpl, registry } = {}
+) {
   const checked = validateVin(rawVin);
   if (!checked.ok) {
     throw new ApiError(400, "INVALID_VIN", `Invalid VIN (${checked.reason})`, checked.reason);
   }
   const vin = checked.vin;
+  const demo = Boolean(config.demoMode) && isDemoVin(vin);
+  const live = !demo && liveReportsAvailable(config, registry);
+  const providerOpts = { now, includeDevMock: demo, ...(registry ? { registry } : {}) };
+  const nhtsaOpts = fetchImpl ? { fetchImpl } : {};
 
-  // 1. If a full report already exists in vin_reports, build preview from it ($0)
+  // A stored full report can always be sold again from cache ($0 broker, $0 LLM).
   const storedReport = await getStoredReport(db, vin);
   if (storedReport) {
     return {
@@ -108,57 +141,93 @@ export async function getOrBuildPreview(rawVin, { config, db, log = () => {}, no
     };
   }
 
-  // 2. Check fresh preview cache
+  // Cached previews: demo rows only for demo VINs, broker rows only while a
+  // broker is connected. Rows from earlier demo-only runs never answer a real VIN.
+  const usableRow = (row) => {
+    if (!row) return false;
+    const fromMock = String(row.provider || "").startsWith("mock");
+    return demo ? fromMock : live && !fromMock;
+  };
+
   const cachedRow = await getFreshPreview(db, vin, now);
-  if (cachedRow) {
-    const decoded = cachedRow.decoded_json ? JSON.parse(cachedRow.decoded_json) : null;
-    const availability = JSON.parse(cachedRow.availability_json);
-    return {
-      vin,
-      cacheHit: true,
-      data: {
-        vin,
-        cached: true,
-        vehicle: sanitizePreviewVehicle(decoded),
-        availability,
-        price: priceBlock(config)
-      }
-    };
+  if (usableRow(cachedRow)) {
+    const data = previewFromCacheRow(vin, cachedRow, config, false);
+    data.reportAvailable = Boolean(data.availability?.hasRecords);
+    return { vin, cacheHit: true, data };
   }
 
-  // 3. Cache miss: run NHTSA decode + provider availability in parallel
-  const [nhtsaRes, availRes] = await Promise.allSettled([
-    decodeVinNhtsa(vin, config, log),
-    checkAvailabilityWithFailover(vin, config, db, log, { now })
-  ]);
-
-  const nhtsaVehicle = nhtsaRes.status === "fulfilled" ? nhtsaRes.value : null;
-
-  if (availRes.status === "rejected") {
-    // Fall back to stale preview cache if one exists
-    const stale = await getAnyPreview(db, vin);
-    if (stale) {
-      const decoded = stale.decoded_json ? JSON.parse(stale.decoded_json) : null;
-      const availability = JSON.parse(stale.availability_json);
-      return {
-        vin,
-        cacheHit: true,
-        data: {
-          vin,
-          cached: true,
-          vehicle: sanitizePreviewVehicle(decoded),
-          availability,
-          price: priceBlock(config)
-        }
-      };
+  /* ── path 1: demo VIN ─────────────────── */
+  if (demo) {
+    const [nhtsaRes, availRes] = await Promise.allSettled([
+      decodeVinNhtsa(vin, config, log, nhtsaOpts),
+      checkAvailabilityWithFailover(vin, config, db, log, providerOpts)
+    ]);
+    const nhtsaVehicle = nhtsaRes.status === "fulfilled" ? nhtsaRes.value : null;
+    if (availRes.status === "rejected") {
+      return staleOrUnavailable(vin, db, config, usableRow);
     }
-    throw new ApiError(502, "UPSTREAM_UNAVAILABLE", "VIN data providers are currently unavailable");
+    return buildProviderPreview(vin, availRes.value, nhtsaVehicle, { config, db, now });
   }
 
-  const { providerId, result } = availRes.value;
-  const mergedVehicle = sanitizePreviewVehicle(
-    mergeVehicleFields(result.vehicleHint, nhtsaVehicle)
-  );
+  /* ── paths 2 and 3: NHTSA decides whether this is a real vehicle ── */
+  const nhtsa = await decodeVinNhtsaChecked(vin, config, log, nhtsaOpts);
+
+  if (nhtsa.status === "unavailable") {
+    // We cannot tell real from fake right now: say so, never "invalid".
+    return staleOrUnavailable(vin, db, config, usableRow);
+  }
+  if (nhtsa.status === "notfound") {
+    throw new ApiError(
+      400,
+      "INVALID_VIN",
+      "VIN does not match a vehicle in the US NHTSA database",
+      "notfound"
+    );
+  }
+
+  if (live) {
+    let avail;
+    try {
+      avail = await checkAvailabilityWithFailover(vin, config, db, log, providerOpts);
+    } catch {
+      return staleOrUnavailable(vin, db, config, usableRow);
+    }
+    return buildProviderPreview(vin, avail, nhtsa.vehicle, { config, db, now });
+  }
+
+  // Real vehicle, no broker connected: specs only. Not cached, so it is
+  // re-checked once a broker is connected (NHTSA is free).
+  return {
+    vin,
+    cacheHit: false,
+    data: {
+      vin,
+      cached: false,
+      vehicle: sanitizePreviewVehicle(nhtsa.vehicle),
+      availability: {
+        hasRecords: null,
+        counts: { titleRecords: null, odometerReadings: null, auctionSales: null, photos: null },
+        sections: [...PREVIEW_SECTIONS],
+        source: "nhtsa"
+      },
+      reportAvailable: false,
+      price: priceBlock(config)
+    }
+  };
+}
+
+async function staleOrUnavailable(vin, db, config, usableRow) {
+  const stale = await getAnyPreview(db, vin);
+  if (usableRow(stale)) {
+    const data = previewFromCacheRow(vin, stale, config, false);
+    data.reportAvailable = Boolean(data.availability?.hasRecords);
+    return { vin, cacheHit: true, data };
+  }
+  throw new ApiError(502, "UPSTREAM_UNAVAILABLE", "VIN data providers are currently unavailable");
+}
+
+async function buildProviderPreview(vin, { providerId, result }, nhtsaVehicle, { config, db, now }) {
+  const mergedVehicle = sanitizePreviewVehicle(mergeVehicleFields(result.vehicleHint, nhtsaVehicle));
 
   const availability = {
     hasRecords: Boolean(result.hasRecords),
@@ -191,6 +260,7 @@ export async function getOrBuildPreview(rawVin, { config, db, log = () => {}, no
       cached: false,
       vehicle: mergedVehicle,
       availability,
+      reportAvailable: availability.hasRecords,
       price: priceBlock(config)
     }
   };

@@ -52,7 +52,7 @@ export function loadConfig(raw = {}) {
 
     // Secrets
     anthropicApiKey: String(raw.ANTHROPIC_API_KEY || "").trim(),
-    vinPrimaryApiKey: String(raw.VIN_PRIMARY_API_KEY || "").trim(),
+    vinPrimaryApiKey: String(raw.VIN_PRIMARY_API_KEY || raw.VIN_API_KEY || "").trim(),
     vinFallbackApiKey: String(raw.VIN_FALLBACK_API_KEY || "").trim(),
     bakongApiToken: String(raw.BAKONG_API_TOKEN || "").trim(),
     khqrWebhookSecret: String(raw.KHQR_WEBHOOK_SECRET || "").trim(),

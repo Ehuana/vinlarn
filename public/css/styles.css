@@ -606,6 +606,20 @@ html[data-lang="km"] .includes li { line-height: 1.7; }
 .includes .ico { color: var(--pass); margin-top: 2px; }
 
 .price-card .btn-primary { margin-top: 16px; }
+.notice {
+  display: flex; gap: 8px; align-items: flex-start;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--warn-line);
+  background: var(--warn-bg);
+  color: var(--warn);
+  font-size: 13px;
+  line-height: 1.55;
+}
+html[data-lang="km"] .notice { line-height: 1.75; }
+.notice .ico { margin-top: 2px; }
+.notice.is-entering { animation: panel-in 240ms var(--ease); }
 .fineprint { margin-top: 10px; font-size: 12px; color: var(--ink-faint); text-align: center; display: flex; align-items: center; justify-content: center; gap: 6px; }
 html[data-lang="km"] .fineprint { line-height: 1.7; }
 

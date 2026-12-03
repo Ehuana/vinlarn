@@ -23,30 +23,47 @@ holds only thin route handlers.
 
 ## Tier 1 — free preview: `GET /api/preview?vin=`
 
-`server/preview.js#getOrBuildPreview`, in order:
+`server/preview.js#getOrBuildPreview`. Every VIN first passes ISO 3779
+validation: 17 characters, no I/O/Q, and a mod-11 check digit at position 9.
+All 3 demo VINs have a correct check digit, so there is no bypass. Then:
 
-1. **Validate** ISO 3779: 17 chars, no I/O/Q, mod-11 check digit at position 9.
-   All 3 demo VINs carry a correct check digit, so no bypass exists or is needed.
-2. **Step A — cache.** `vin_reports` (a paid report already exists → specs and
-   counts from it, $0), then `vin_previews` (fresh within `PREVIEW_TTL_DAYS`).
-3. **Steps B + C in parallel** (`Promise.allSettled`):
-   - **B:** NHTSA vPIC `decodevinvalues` → year, make, model, trim, body, engine,
-     drive, fuel, plant country. Soft-fails to `null`.
-   - **C:** `adapter.checkAvailability(vin)` across the provider chain → `hasRecords`
-     and counts (title records, odometer readings, auction sales, photos).
-4. Merge (provider hint first, NHTSA fills the gaps), cache in `vin_previews`, and
-   return. **No severities, brands or findings ever leave this tier.**
+1. **Cache.** If `vin_reports` already holds a paid report for the VIN, the
+   preview comes from it, and that report can be sold again at $0. Otherwise
+   a fresh `vin_previews` row is used, but only one from the same kind of
+   source: demo rows answer only demo VINs, and broker rows answer only while
+   a broker is connected.
+2. **Three paths:**
+
+| Path | When | Preview | Checkout |
+|---|---|---|---|
+| **1 · Demo** | One of the 3 fixture VINs and `DEMO_MODE=true` | NHTSA + mock provider in parallel; findings count shown | Works end to end (simulated KHQR, demo report) |
+| **2 · Not a real vehicle** | Check digit valid, but NHTSA returns no make **or** no model year | `400 INVALID_VIN`, reason `notfound` (km + en message) | Blocked: checkout builds the same preview first |
+| **3 · Real vehicle** | NHTSA returns make **and** model year | NHTSA specs. With a live broker: its record counts. Without one: `hasRecords:null`, `source:"nhtsa"`, `reportAvailable:false`, not cached | With a live broker: normal. Without one: `503 REPORTS_NOT_CONNECTED`; no order and no KHQR are created, and the UI shows an inline notice |
+
+A broker counts as "live" when `liveReportsAvailable(config)` is true:
+`VIN_PROVIDER_PRIMARY` (or `_FALLBACK`) names a **registered, non-mock**
+adapter **and** `VIN_API_KEY` (alias of `VIN_PRIMARY_API_KEY`) is set. No
+real adapter exists yet, so today this is always false.
+
+NHTSA decodes **patterns** (maker code, model year, plant); it does not check
+that a car with this exact serial was ever built or registered. A made-up
+serial on a real maker prefix with a correct check digit therefore passes
+path 3. Only a paid broker lookup can tell those apart; path 3 is honest
+about this because it never shows findings or takes payment without a broker.
+
+**No severities, brands or findings ever leave this tier.**
 
 Degradation rules:
 
 | Situation | Result |
 |---|---|
 | D1 missing / migrations not applied | Cache skipped with one console warning; preview still returns 200 |
-| NHTSA down | Vehicle fields come from the provider hint only |
+| NHTSA down, demo VIN | Vehicle fields come from the provider hint only |
+| NHTSA down, any other VIN | Stale usable cache row, else `502 UPSTREAM_UNAVAILABLE`. Never reported as "invalid" |
 | Primary provider down, 401, unknown id, or circuit open | Next provider in the chain |
-| Not production, no mock provider in the chain | `mock` is appended as the last resort |
-| Every provider failed | Stale `vin_previews` row if any, otherwise `502 UPSTREAM_UNAVAILABLE` |
-| Provider says "no records" | `200` with `hasRecords:false`; the UI names the decoded car and says nothing was charged |
+| Not production, demo VIN, no mock provider in the chain | `mock` is appended as the last resort (never for real VINs) |
+| Every provider failed | Stale usable `vin_previews` row, else `502 UPSTREAM_UNAVAILABLE` |
+| Live broker says "no records" | `200` with `hasRecords:false`; the UI names the decoded car and says nothing was charged |
 
 ## Tier 2 — paid full report (only after payment is confirmed)
 

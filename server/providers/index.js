@@ -3,7 +3,9 @@
    Provider registry, circuit breaker, & failover orchestration
    ═══════════════════════════════════════════ */
 
-import mockProvider, { createMockProvider } from "./mock.js";
+import mockProvider, { createMockProvider, isDemoVin } from "./mock.js";
+
+export { isDemoVin };
 import {
   ProviderAuthError,
   ProviderBadResponseError,
@@ -24,18 +26,30 @@ export function getProvider(id, registry = defaultRegistry) {
   return registry[id] || null;
 }
 
-function getOrderedProviders(config, registry = defaultRegistry) {
+function getOrderedProviders(config, registry = defaultRegistry, { includeDevMock = true } = {}) {
   const ids = [config.vinProviderPrimary, config.vinProviderFallback]
     .map((s) => String(s || "").trim())
     .filter(Boolean);
   // Outside production, the mock provider is always the last resort, so local
   // dev works with no broker configured or keys missing. Production never
-  // gets this: env.js refuses to start with a mock provider there.
-  if (config.appEnv !== "production" && !ids.some((id) => id.startsWith("mock")) && registry.mock) {
+  // gets this: env.js refuses to start with a mock provider there. Real
+  // (non-demo) VINs opt out, so a failing broker is never answered by demo data.
+  if (includeDevMock && config.appEnv !== "production" && !ids.some((id) => id.startsWith("mock")) && registry.mock) {
     ids.push("mock");
   }
   const unique = [...new Set(ids)];
   return unique.map((id) => ({ id, adapter: getProvider(id, registry) }));
+}
+
+/**
+ * True when paid reports for real (non-demo) VINs can be fulfilled: a real,
+ * registered broker adapter is configured and its API key is set.
+ */
+export function liveReportsAvailable(config, registry = defaultRegistry) {
+  if (!config.vinPrimaryApiKey) return false;
+  return [config.vinProviderPrimary, config.vinProviderFallback]
+    .map((s) => String(s || "").trim())
+    .some((id) => id && !id.startsWith("mock") && Boolean(registry[id]));
 }
 
 async function isCircuitOpen(db, providerId, now) {
@@ -61,9 +75,9 @@ export async function checkAvailabilityWithFailover(
   config,
   db,
   log = () => {},
-  { registry = defaultRegistry, now = Date.now() } = {}
+  { registry = defaultRegistry, now = Date.now(), includeDevMock = isDemoVin(vin) } = {}
 ) {
-  const chain = getOrderedProviders(config, registry);
+  const chain = getOrderedProviders(config, registry, { includeDevMock });
   if (!chain.length) {
     throw new ProviderUnavailableError("No VIN provider configured");
   }
@@ -175,9 +189,9 @@ export async function fetchFullReportWithFailover(
   config,
   db,
   log = () => {},
-  { registry = defaultRegistry, now = Date.now() } = {}
+  { registry = defaultRegistry, now = Date.now(), includeDevMock = isDemoVin(vin) } = {}
 ) {
-  const chain = getOrderedProviders(config, registry);
+  const chain = getOrderedProviders(config, registry, { includeDevMock });
   if (!chain.length) {
     throw new ProviderUnavailableError("No VIN provider configured");
   }

@@ -168,3 +168,72 @@ test("outside production, mock is the last resort when the broker is unconfigure
   const prodLike = { ...dev, appEnv: "production" };
   await assert.rejects(() => checkAvailabilityWithFailover("JTDKN3DU4L1234567", prodLike, null));
 });
+
+/* ── 3 VIN paths ─────────────────────────── */
+
+function fakeNhtsa(row) {
+  return async () =>
+    new Response(JSON.stringify({ Results: [row] }), { status: 200, headers: { "content-type": "application/json" } });
+}
+const REAL = { Make: "HONDA", Model: "Accord", ModelYear: "2003", BodyClass: "Sedan/Saloon" };
+const FAKE = { Make: "", Model: "", ModelYear: "", ErrorCode: "7" };
+
+test("path 1: demo VIN keeps the full demo flow", async () => {
+  const config = loadConfig({ NHTSA_BASE_URL: "http://127.0.0.1:1" });
+  const res = await getOrBuildPreview("2T2HK31U4G1234567", { config, db: createFakeDb() });
+  assert.equal(res.data.availability.hasRecords, true);
+  assert.equal(res.data.reportAvailable, true);
+});
+
+test("path 2: valid check digit but no make/year at NHTSA -> INVALID_VIN notfound", async () => {
+  const config = loadConfig({});
+  await assert.rejects(
+    () => getOrBuildPreview("11111111111111111", { config, db: createFakeDb(), fetchImpl: fakeNhtsa(FAKE) }),
+    (err) => err.code === "INVALID_VIN" && err.reason === "notfound"
+  );
+});
+
+test("path 3: real VIN without a live broker -> NHTSA specs, report not available", async () => {
+  const config = loadConfig({});
+  const db = createFakeDb();
+  const res = await getOrBuildPreview("1HGCM82633A004352", { config, db, fetchImpl: fakeNhtsa(REAL) });
+  assert.equal(res.data.vehicle.make, "HONDA");
+  assert.equal(res.data.vehicle.year, 2003);
+  assert.equal(res.data.availability.hasRecords, null);
+  assert.equal(res.data.availability.source, "nhtsa");
+  assert.equal(res.data.reportAvailable, false);
+  assert.equal(db.previews.size, 0, "NHTSA-only previews are not cached");
+});
+
+test("path 3: a stale demo-provider cache row never answers a real VIN", async () => {
+  const config = loadConfig({});
+  const db = createFakeDb();
+  db.previews.set("1HGCM82633A004352", {
+    vin: "1HGCM82633A004352",
+    decoded_json: "{}",
+    availability_json: JSON.stringify({ hasRecords: false, counts: {}, sections: [], source: "provider" }),
+    has_records: 0,
+    provider: "mock",
+    fetched_at: 1,
+    expires_at: Date.now() + 1e9
+  });
+  const res = await getOrBuildPreview("1HGCM82633A004352", { config, db, fetchImpl: fakeNhtsa(REAL) });
+  assert.equal(res.data.availability.hasRecords, null);
+});
+
+test("real VIN while NHTSA is down -> UPSTREAM_UNAVAILABLE, never 'invalid'", async () => {
+  const config = loadConfig({ NHTSA_BASE_URL: "http://127.0.0.1:1" });
+  await assert.rejects(
+    () => getOrBuildPreview("1HGCM82633A004352", { config, db: createFakeDb() }),
+    (err) => err.code === "UPSTREAM_UNAVAILABLE"
+  );
+});
+
+test("live reports need a real registered broker and VIN_API_KEY", async () => {
+  const { liveReportsAvailable } = await import("../server/providers/index.js");
+  assert.equal(liveReportsAvailable(loadConfig({})), false);
+  assert.equal(liveReportsAvailable(loadConfig({ VIN_API_KEY: "k" })), false, "mock is not a live broker");
+  const registry = { nmvtis_test: {} };
+  assert.equal(liveReportsAvailable(loadConfig({ VIN_PROVIDER_PRIMARY: "nmvtis_test" }), registry), false, "no key");
+  assert.equal(liveReportsAvailable(loadConfig({ VIN_PROVIDER_PRIMARY: "nmvtis_test", VIN_API_KEY: "k" }), registry), true);
+});

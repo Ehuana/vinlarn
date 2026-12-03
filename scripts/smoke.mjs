@@ -122,11 +122,22 @@ async function runPhase1() {
     });
   }
 
-  await check("GET /api/preview valid unknown VIN -> 200 hasRecords:false", async () => {
+  // Needs the live NHTSA API (free, no key).
+  await check("GET /api/preview real VIN, no broker -> 200 NHTSA specs, reportAvailable:false", async () => {
     const { res, body } = await fetchJson("/api/preview?vin=1HGCM82633A004352", { headers: hdrs });
     assert.equal(res.status, 200);
     assert.equal(body.ok, true);
-    assert.equal(body.data.availability.hasRecords, false);
+    assert.equal(body.data.vehicle.make, "HONDA");
+    assert.equal(body.data.availability.hasRecords, null);
+    assert.equal(body.data.availability.source, "nhtsa");
+    assert.equal(body.data.reportAvailable, false);
+  });
+
+  await check("GET /api/preview fake VIN (valid check digit, unknown to NHTSA) -> 400 INVALID_VIN/notfound", async () => {
+    const { res, body } = await fetchJson("/api/preview?vin=11111111111111111", { headers: hdrs });
+    assert.equal(res.status, 400);
+    assert.equal(body.error.code, "INVALID_VIN");
+    assert.equal(body.error.reason, "notfound");
   });
 
   await check("Second GET /api/preview for cached VIN returns cached:true", async () => {
@@ -169,14 +180,24 @@ async function runPhase2() {
     assert.equal(body.error.code, "INVALID_VIN");
   });
 
-  await check("POST /api/checkout no-records VIN -> 409 NO_RECORDS", async () => {
+  await check("POST /api/checkout fake VIN -> 400 INVALID_VIN/notfound (no order)", async () => {
+    const { res, body } = await fetchJson("/api/checkout", {
+      method: "POST",
+      headers: jsonHdrs,
+      body: JSON.stringify({ vin: "11111111111111111", lang: "en" })
+    });
+    assert.equal(res.status, 400);
+    assert.equal(body.error.reason, "notfound");
+  });
+
+  await check("POST /api/checkout real VIN, no broker -> 503 REPORTS_NOT_CONNECTED (no order)", async () => {
     const { res, body } = await fetchJson("/api/checkout", {
       method: "POST",
       headers: jsonHdrs,
       body: JSON.stringify({ vin: "1HGCM82633A004352", lang: "en" })
     });
-    assert.equal(res.status, 409);
-    assert.equal(body.error.code, "NO_RECORDS");
+    assert.equal(res.status, 503);
+    assert.equal(body.error.code, "REPORTS_NOT_CONNECTED");
   });
 
   let order = null;

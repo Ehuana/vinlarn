@@ -26,6 +26,9 @@ export const DICT = {
     "search.err.length": "VIN ត្រូវមាន ១៧ ខ្ទង់ពិតប្រាកដ។",
     "search.err.chars": "VIN មិនអាចមានអក្សរ I, O ឬ Q ទេ។",
     "search.err.checkdigit": "លេខត្រួតពិនិត្យ VIN មិនត្រឹមត្រូវ — សូមពិនិត្យម្តងទៀត។",
+    "search.err.notfound": "VIN នេះមិនត្រូវនឹងរថយន្តណាមួយក្នុងប្រព័ន្ធ NHTSA របស់អាមេរិកទេ (គ្មានម៉ាក ឬឆ្នាំផលិត)។ សូមពិនិត្យលេខម្តងទៀត។",
+    "preview.sourceNhtsa": "ព័ត៌មានពី NHTSA",
+    "preview.liveNotice": "របាយការណ៍ពេញលេញសម្រាប់ VIN ពិត មិនទាន់ភ្ជាប់នៅឡើយទេ ដូច្នេះមិនបានចាប់ផ្តើមការទូទាត់ទេ។ សាកល្បង VIN ឧទាហរណ៍ ដើម្បីមើលរបាយការណ៍គំរូពេញលេញ។",
     "search.err.unknown": "រកមិនឃើញទិន្នន័យសម្រាប់ VIN នេះទេ។ សូមសាកល្បងឧទាហរណ៍ខាងក្រោម។",
 
     "err.network": "មិនអាចភ្ជាប់ទៅម៉ាស៊ីនមេបានទេ — សូមពិនិត្យអ៊ីនធឺណិត ហើយព្យាយាមម្តងទៀត។",
@@ -198,6 +201,9 @@ export const DICT = {
     "search.err.length": "A VIN must be exactly 17 characters.",
     "search.err.chars": "A VIN cannot contain the letters I, O or Q.",
     "search.err.checkdigit": "This VIN's check digit doesn't validate — please re-check it.",
+    "search.err.notfound": "This VIN doesn't match a vehicle in the US NHTSA database (no make or model year). Please re-check it.",
+    "preview.sourceNhtsa": "Specs from NHTSA",
+    "preview.liveNotice": "Live paid reports aren't connected yet, so no payment was started. Try a sample VIN to see a full demo report.",
     "search.err.unknown": "No data found for this VIN. Try one of the examples below.",
 
     "err.network": "Could not reach the server — check your connection and try again.",

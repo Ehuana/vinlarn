@@ -50,8 +50,13 @@ export async function onRequestPost(context) {
     else await flush;
   }
 
-  if (!preview.data.availability.hasRecords) {
+  if (preview.data.availability.hasRecords === false) {
     throw new ApiError(409, "NO_RECORDS", "No history records are available for this VIN");
+  }
+  // Real VIN, but no live broker connected (VIN_API_KEY / provider not set):
+  // never create a KHQR charge for a report we cannot deliver.
+  if (!preview.data.reportAvailable) {
+    throw new ApiError(503, "REPORTS_NOT_CONNECTED", "Live paid reports are not connected yet");
   }
 
   const paymentAdapter = getPaymentAdapter(config.paymentMode);

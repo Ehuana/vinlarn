@@ -10,12 +10,13 @@ function clean(v) {
 }
 
 /**
- * @param {string} vin
- * @param {{ nhtsaBaseUrl?: string }} config
- * @param {(entry: object) => void} [log]
- * @param {{ timeoutMs?: number, fetchImpl?: typeof fetch }} [opts]
+ * Decodes a VIN and says why it failed.
+ * status: "ok"          make and model year decoded: a real vehicle pattern
+ *         "notfound"    NHTSA answered but has no make or model year: not a real VIN
+ *         "unavailable" NHTSA could not be reached or answered badly: unknown
+ * @returns {Promise<{ status: "ok" | "notfound" | "unavailable", vehicle: object | null }>}
  */
-export async function decodeVinNhtsa(
+export async function decodeVinNhtsaChecked(
   vin,
   config = {},
   log = () => {},
@@ -43,7 +44,7 @@ export async function decodeVinNhtsa(
         costUsdMicros: 0,
         errorCode: `HTTP_${status}`
       });
-      return null;
+      return { status: "unavailable", vehicle: null };
     }
 
     const text = await res.text();
@@ -58,7 +59,7 @@ export async function decodeVinNhtsa(
         costUsdMicros: 0,
         errorCode: "PAYLOAD_TOO_LARGE"
       });
-      return null;
+      return { status: "unavailable", vehicle: null };
     }
 
     const json = JSON.parse(text);
@@ -74,7 +75,7 @@ export async function decodeVinNhtsa(
         costUsdMicros: 0,
         errorCode: "EMPTY_RESULT"
       });
-      return null;
+      return { status: "unavailable", vehicle: null };
     }
 
     const make = clean(row.Make);
@@ -92,7 +93,7 @@ export async function decodeVinNhtsa(
         durationMs: Date.now() - startedAt,
         costUsdMicros: 0
       });
-      return null;
+      return { status: "notfound", vehicle: null };
     }
 
     const dispNum = Number(row.DisplacementL);
@@ -124,7 +125,8 @@ export async function decodeVinNhtsa(
       costUsdMicros: 0
     });
 
-    return decoded;
+    // A real vehicle needs at least a make and a model year.
+    return { status: make && year ? "ok" : "notfound", vehicle: decoded };
   } catch (err) {
     log({
       kind: "upstream",
@@ -136,8 +138,20 @@ export async function decodeVinNhtsa(
       costUsdMicros: 0,
       errorCode: err?.name === "TimeoutError" ? "TIMEOUT" : "NETWORK_ERROR"
     });
-    return null;
+    return { status: "unavailable", vehicle: null };
   }
+}
+
+/**
+ * Soft decode: the vehicle fields, or null on any failure.
+ * @param {string} vin
+ * @param {{ nhtsaBaseUrl?: string }} config
+ * @param {(entry: object) => void} [log]
+ * @param {{ timeoutMs?: number, fetchImpl?: typeof fetch }} [opts]
+ */
+export async function decodeVinNhtsa(vin, config = {}, log = () => {}, opts = {}) {
+  const res = await decodeVinNhtsaChecked(vin, config, log, opts);
+  return res.vehicle;
 }
 
 /**

@@ -20,6 +20,11 @@ const FIXTURES = {
   [camryRaw.vin_number]: camryRaw
 };
 
+/** True for the 3 sample VINs that have demo history fixtures. */
+export function isDemoVin(vin) {
+  return Object.prototype.hasOwnProperty.call(FIXTURES, String(vin || "").toUpperCase());
+}
+
 const BRAND_SEVERITY_RANK = {
   JUNK: 100,
   SALVAGE: 90,
