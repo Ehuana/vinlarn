@@ -31,6 +31,18 @@ const SYSTEM_PROMPT = [
   "- Write all numbers with Latin digits (0-9) and thousands separators (e.g. 88,600)."
 ].join("\n");
 
+// Same wording as the frontend's flag.* i18n keys (public/js/i18n.js).
+const FLAG_LABELS = {
+  title: { km: "ប្រវត្តិចំណងជើង", en: "title history" },
+  salvage: { km: "ប្រវត្តិ Salvage", en: "salvage history" },
+  flood: { km: "ប្រវត្តិលិចទឹក", en: "flood history" },
+  odometer: { km: "ប្រវត្តិគីឡូម៉ែត្រ", en: "odometer history" },
+  airbag: { km: "ពោងសុវត្ថិភាព", en: "airbag deployment" },
+  accident: { km: "ប្រវត្តិគ្រោះថ្នាក់", en: "accident history" },
+  owners: { km: "ចំនួនម្ចាស់", en: "owner count" },
+  lien: { km: "ឥណទានជាប់", en: "lien status" }
+};
+
 const FAIL_KEYWORDS = {
   title: ["salvage", "flood", "junk", "fire", "odometer", "brand", "total loss"],
   salvage: ["salvage", "junk", "total loss"],
@@ -108,7 +120,7 @@ export function generateTemplateSummary(report, flags, verdict) {
     enParts.push(`${name} shows a clean history with no major title brands, flood, or rollback indicators.`);
     kmParts.push(`${name} ជា ឡានមូល គ្មានស្លាកខូចខាតធ្ងន់ គ្មានកំណត់ត្រាលិចទឹក និងគ្មានសញ្ញាកែគីឡូ។`);
   } else if (verdict === "fail") {
-    const failNamesEn = failFlags.map((f) => `${f.key} (${f.usValue})`).join(", ");
+    const failNamesEn = failFlags.map((f) => f.note.en).join("; ");
     const failNotesKm = failFlags.map((f) => f.note.km).join("។ ");
     enParts.push(`${name} has severe history flags: ${failNamesEn}.`);
     kmParts.push(`${name} មានបញ្ហាធ្ងន់ធ្ងរ៖ ${failNotesKm}។`);
@@ -133,9 +145,10 @@ export function generateTemplateSummary(report, flags, verdict) {
   }
 
   if (unknownFlags.length) {
-    const keys = unknownFlags.map((f) => f.key).join(", ");
-    enParts.push(`No data reported for: ${keys}.`);
-    kmParts.push(`គ្មានទិន្នន័យសម្រាប់៖ ${keys}។`);
+    const labelsEn = unknownFlags.map((f) => FLAG_LABELS[f.key]?.en ?? f.key).join(", ");
+    const labelsKm = unknownFlags.map((f) => FLAG_LABELS[f.key]?.km ?? f.key).join(", ");
+    enParts.push(`No data reported for: ${labelsEn}.`);
+    kmParts.push(`គ្មានទិន្នន័យសម្រាប់៖ ${labelsKm}។`);
   }
 
   if (report.auction?.condition) {
@@ -177,9 +190,12 @@ export function postCheckSummary(parsed, facts, flags, verdict) {
     if (!matched) return { ok: false, reason: "missing_fail_keyword" };
   }
 
-  // Every number with >=3 digits in km or en must appear in facts
+  // Every number with >=3 digits in km or en must appear in facts.
+  // Khmer digits (០-៩) are converted first so they cannot bypass the check.
   const factsStr = JSON.stringify(facts).replace(/,/g, "");
-  const combined = `${km} ${en}`;
+  const combined = `${km} ${en}`.replace(/[០-៩]/g, (d) =>
+    String(d.charCodeAt(0) - 0x17e0)
+  );
   const numMatches = combined.match(/\d[\d,]*/g) || [];
   for (const rawNum of numMatches) {
     const digits = rawNum.replace(/,/g, "");
@@ -195,8 +211,9 @@ function estimateClaudeCostMicros(usage) {
   if (!usage) return 0;
   const inTok = Number(usage.input_tokens || 0);
   const outTok = Number(usage.output_tokens || 0);
-  // Conservative estimate ($15/M input, $75/M output -> 15 and 75 micros per token)
-  return Math.round(inTok * 15 + outTok * 75);
+  // Claude Opus 5.5 list price: $4/M input, $20/M output -> 4 and 20 micros per token.
+  // Update if LLM_MODEL changes.
+  return Math.round(inTok * 4 + outTok * 20);
 }
 
 /**

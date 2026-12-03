@@ -27,7 +27,8 @@ export function loadConfig(raw = {}) {
   const config = {
     appEnv,
     paymentMode,
-    vinProviderPrimary: String(raw.VIN_PROVIDER_PRIMARY || "mock").trim(),
+    // Demo data is only a default outside production; production must name a real broker.
+    vinProviderPrimary: String(raw.VIN_PROVIDER_PRIMARY || (appEnv === "production" ? "" : "mock")).trim(),
     vinProviderFallback: String(raw.VIN_PROVIDER_FALLBACK || "").trim(),
     fallbackOnEmpty: parseBool(raw.FALLBACK_ON_EMPTY, false),
     priceUsdCents: parseIntSafe(raw.PRICE_USD_CENTS, 399),
@@ -82,6 +83,21 @@ export function loadConfig(raw = {}) {
     }
     if (!config.khqrAccountId) {
       throw new ApiError(500, "CONFIG_ERROR", "KHQR_ACCOUNT_ID is required in production");
+    }
+    // Never sell demo fixtures for real money.
+    const providers = [config.vinProviderPrimary, config.vinProviderFallback].filter(Boolean);
+    if (!providers.length || providers.some((p) => p.startsWith("mock"))) {
+      throw new ApiError(500, "CONFIG_ERROR", "A real VIN_PROVIDER_PRIMARY (not mock) is required in production");
+    }
+    if (config.mockFail) {
+      throw new ApiError(500, "CONFIG_ERROR", "MOCK_FAIL is forbidden in production");
+    }
+    // Without these, customers could pay and the order would never be confirmed.
+    if (config.paymentMode === "bakong" && !config.bakongApiToken) {
+      throw new ApiError(500, "CONFIG_ERROR", "BAKONG_API_TOKEN is required when PAYMENT_MODE=bakong");
+    }
+    if (config.paymentMode === "psp" && !config.khqrWebhookSecret) {
+      throw new ApiError(500, "CONFIG_ERROR", "KHQR_WEBHOOK_SECRET is required when PAYMENT_MODE=psp");
     }
   }
 

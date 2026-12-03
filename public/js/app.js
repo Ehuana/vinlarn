@@ -478,6 +478,12 @@ function renderCheckoutState() {
     btn.disabled = false;
     btn.classList.remove("is-loading");
     btn.textContent = t("checkout.newQr");
+  } else if (o.status === "FULFILLED") {
+    // Report is ready but loading it failed (e.g. network): let the user retry.
+    scanEl.hidden = true;
+    btn.disabled = false;
+    btn.classList.remove("is-loading");
+    btn.textContent = t("checkout.checkStatus");
   } else if (o.status === "FAILED") {
     scanEl.hidden = true;
     statusEl.classList.add("is-fail");
@@ -521,10 +527,18 @@ async function pollOrderStatusOnce() {
       return;
     }
 
-    if (st.status === "EXPIRED" || st.status === "FAILED") {
+    if (st.status === "EXPIRED") {
+      stopPayTimer();
+      // A KHQR paid just before expiry can still be confirmed by the bank a
+      // little later: keep polling until the server's grace window ends.
+      const inGrace = o.paymentMode === "bakong" && st.lateGraceUntil && Date.now() < st.lateGraceUntil;
+      if (!inGrace) {
+        stopPolling();
+        clearPendingOrder();
+      }
+    } else if (st.status === "FAILED") {
       stopPolling();
       stopPayTimer();
-      if (st.status === "EXPIRED") clearPendingOrder();
     }
   } catch (err) {
     // Keep polling on transient network hiccups, surface message in status bar
@@ -822,6 +836,12 @@ async function submitVin(rawVin) {
 async function handlePayAction() {
   const o = state.order;
   if (!o) return;
+
+  if (o.status === "FULFILLED") {
+    // Already unlocked; openPreview loads the report via vinlarn.unlocked.
+    await openPreview(o.vin);
+    return;
+  }
 
   if (o.status === "EXPIRED") {
     clearPendingOrder();

@@ -38,7 +38,7 @@ migrations_dir = "migrations"
 [env.production.vars]
 APP_ENV = "production"
 PAYMENT_MODE = "bakong"
-VIN_PROVIDER_PRIMARY = "mock"
+VIN_PROVIDER_PRIMARY = ""   # REQUIRED: real broker id (Q2). Empty or mock fails closed in production.
 VIN_PROVIDER_FALLBACK = ""
 FALLBACK_ON_EMPTY = "false"
 PRICE_USD_CENTS = "399"

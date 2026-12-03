@@ -185,21 +185,28 @@ export function evaluateFlags(report) {
   let rollbackInfo = null;
   let highRateInfo = null;
 
+  // Readings must be chronological; providers do not guarantee order.
+  odometer.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+
+  // A rollback is any reading well below the highest reading seen before it,
+  // not just below its immediate neighbour (e.g. 88,600 → 51,200 → 60,000:
+  // both later readings are suspect).
+  let maxSoFar = odometer.length ? odometer[0].miles : 0;
   for (let i = 1; i < odometer.length; i++) {
     const prev = odometer[i - 1];
     const curr = odometer[i];
     const diff = curr.miles - prev.miles;
 
-    if (diff < -ROLLBACK_DROP_THRESHOLD) {
+    if (curr.miles < maxSoFar - ROLLBACK_DROP_THRESHOLD) {
       curr.suspect = true;
       if (!rollbackInfo) {
         rollbackInfo = {
-          from: prev.miles,
+          from: maxSoFar,
           to: curr.miles,
           year: String(curr.date).slice(0, 4)
         };
       }
-    } else if (diff > 0) {
+    } else if (diff > 0 && !prev.suspect) {
       const days = daysBetween(prev.date, curr.date);
       if (days > 0) {
         const ratePerYear = diff / (days / 365.25);
@@ -211,6 +218,7 @@ export function evaluateFlags(report) {
         }
       }
     }
+    maxSoFar = Math.max(maxSoFar, curr.miles);
   }
 
   if (brands.includes("ODOMETER")) {

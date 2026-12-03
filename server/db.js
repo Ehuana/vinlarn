@@ -73,7 +73,8 @@ export async function countRecentProviderFailures(db, providerId, sinceMs) {
     const row = await db
       .prepare(
         `SELECT COUNT(*) AS cnt FROM api_logs
-         WHERE kind = 'upstream' AND route LIKE ? AND ok = 0 AND ts > ?`
+         WHERE kind = 'upstream' AND route LIKE ? AND ok = 0 AND ts > ?
+           AND COALESCE(error_code, '') NOT IN ('CIRCUIT_OPEN', 'PROVIDER_NO_RECORDS')`
       )
       .bind(`broker:${providerId}:%`, sinceMs)
       .first();
