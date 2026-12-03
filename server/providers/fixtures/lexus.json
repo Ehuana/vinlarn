@@ -1,0 +1,62 @@
+{
+  "broker_report_id": "mock-lexus-2016-002",
+  "vin_number": "2T2HK31U4G1234567",
+  "feed_sources": [
+    { "code": "nmvtis", "name": "NMVTIS" },
+    { "code": "copart", "name": "Copart" }
+  ],
+  "specs": {
+    "model_year": 2016,
+    "make_name": "Lexus",
+    "model_name": "RX 350",
+    "trim_level": "Base",
+    "body_style": "SUV, 4-door",
+    "engine_desc": "3.5L V6",
+    "drivetrain": "AWD",
+    "fuel_type": "Gasoline",
+    "assembly_origin": "Canada-built (imported to US)",
+    "exterior_color": "Pearl White"
+  },
+  "title_summary": {
+    "current_state": "Louisiana",
+    "latest_issue_date": "2021-09-08",
+    "owner_count": 1,
+    "lien_state": "none"
+  },
+  "title_events": [
+    { "event_date": "2016-03-21", "jurisdiction": "TX", "description": "Original title issued", "raw_brand": "CLEAN", "odometer_miles": 34 },
+    { "event_date": "2021-08-30", "jurisdiction": "LA", "description": "Flood damage reported — insurance total loss", "raw_brand": "FLOOD", "odometer_miles": 97400 },
+    { "event_date": "2021-09-08", "jurisdiction": "LA", "description": "Salvage title issued", "raw_brand": "SALVAGE", "odometer_miles": 97400 },
+    { "event_date": "2022-04-14", "jurisdiction": "LA", "description": "Rebuilt title applied for", "raw_brand": "REBUILT", "odometer_miles": 118400 }
+  ],
+  "mileage_log": [
+    { "recorded_on": "2016-03-21", "reading_mi": 34, "reporter": "Title" },
+    { "recorded_on": "2018-07-09", "reading_mi": 38220, "reporter": "Service" },
+    { "recorded_on": "2020-01-15", "reading_mi": 69110, "reporter": "Inspection" },
+    { "recorded_on": "2021-08-30", "reading_mi": 97400, "reporter": "Insurance" },
+    { "recorded_on": "2022-04-14", "reading_mi": 118400, "reporter": "Title" }
+  ],
+  "loss_and_damage": {
+    "is_total_loss": true,
+    "airbag_deployed": null,
+    "incidents": [
+      {
+        "incident_date": "2021-08-30",
+        "category": "flood",
+        "severity": "severe",
+        "impact_area": null,
+        "airbag_deployed": null,
+        "reporter": "Insurance"
+      }
+    ]
+  },
+  "auction_history": {
+    "sale_count": 1,
+    "photo_count": 32,
+    "last_sale_date": "2021-10-02",
+    "last_sale_usd": 6950,
+    "yard_location": "New Orleans, LA",
+    "run_condition": "Flood / Does Not Run",
+    "photo_urls": []
+  }
+}

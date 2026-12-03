@@ -1,0 +1,53 @@
+{
+  "broker_report_id": "mock-prius-2020-001",
+  "vin_number": "JTDKN3DU4L1234567",
+  "feed_sources": [
+    { "code": "nmvtis", "name": "NMVTIS" }
+  ],
+  "specs": {
+    "model_year": 2020,
+    "make_name": "Toyota",
+    "model_name": "Prius",
+    "trim_level": "LE",
+    "body_style": "Hatchback, 5-door",
+    "engine_desc": "1.8L I4 hybrid",
+    "drivetrain": "FWD",
+    "fuel_type": "Hybrid",
+    "assembly_origin": "Japan (imported to US)",
+    "exterior_color": "Silver"
+  },
+  "title_summary": {
+    "current_state": "California",
+    "latest_issue_date": "2020-07-14",
+    "owner_count": 2,
+    "lien_state": "released"
+  },
+  "title_events": [
+    { "event_date": "2020-06-02", "jurisdiction": "CA", "description": "Original title issued", "raw_brand": "CLEAN", "odometer_miles": 12 },
+    { "event_date": "2023-02-18", "jurisdiction": "CA", "description": "Title transfer — owner 2", "raw_brand": "CLEAN", "odometer_miles": 28410 },
+    { "event_date": "2025-09-30", "jurisdiction": "CA", "description": "Lien released", "raw_brand": "CLEAN", "odometer_miles": 60110 }
+  ],
+  "mileage_log": [
+    { "recorded_on": "2020-06-02", "reading_mi": 12, "reporter": "Title" },
+    { "recorded_on": "2021-04-11", "reading_mi": 11840, "reporter": "Service" },
+    { "recorded_on": "2022-08-27", "reading_mi": 24990, "reporter": "Inspection" },
+    { "recorded_on": "2023-02-18", "reading_mi": 28410, "reporter": "Title" },
+    { "recorded_on": "2024-06-05", "reading_mi": 47220, "reporter": "Service" },
+    { "recorded_on": "2025-09-30", "reading_mi": 60110, "reporter": "Title" },
+    { "recorded_on": "2025-11-20", "reading_mi": 61240, "reporter": "Auction" }
+  ],
+  "loss_and_damage": {
+    "is_total_loss": false,
+    "airbag_deployed": false,
+    "incidents": []
+  },
+  "auction_history": {
+    "sale_count": 1,
+    "photo_count": 18,
+    "last_sale_date": "2025-11-22",
+    "last_sale_usd": 16400,
+    "yard_location": "Los Angeles, CA",
+    "run_condition": "Run & Drive",
+    "photo_urls": []
+  }
+}

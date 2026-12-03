@@ -1,0 +1,53 @@
+{
+  "broker_report_id": "mock-camry-2018-003",
+  "vin_number": "4T1BF3EK0J1234567",
+  "feed_sources": [
+    { "code": "nmvtis", "name": "NMVTIS" }
+  ],
+  "specs": {
+    "model_year": 2018,
+    "make_name": "Toyota",
+    "model_name": "Camry",
+    "trim_level": "SE",
+    "body_style": "Sedan, 4-door",
+    "engine_desc": "2.5L I4",
+    "drivetrain": "FWD",
+    "fuel_type": "Gasoline",
+    "assembly_origin": "US-built (Kentucky)",
+    "exterior_color": "Midnight Black"
+  },
+  "title_summary": {
+    "current_state": "Texas",
+    "latest_issue_date": "2018-05-19",
+    "owner_count": 3,
+    "lien_state": "released"
+  },
+  "title_events": [
+    { "event_date": "2018-05-19", "jurisdiction": "TX", "description": "Original title issued", "raw_brand": "CLEAN", "odometer_miles": 8 },
+    { "event_date": "2021-11-03", "jurisdiction": "TX", "description": "Title transfer — owner 2", "raw_brand": "CLEAN", "odometer_miles": 88600 },
+    { "event_date": "2023-06-27", "jurisdiction": "TX", "description": "Title transfer — owner 3", "raw_brand": "CLEAN", "odometer_miles": 104200 },
+    { "event_date": "2025-08-11", "jurisdiction": "TX", "description": "Odometer discrepancy noted on inspection", "raw_brand": "CLEAN", "odometer_miles": 143900 }
+  ],
+  "mileage_log": [
+    { "recorded_on": "2018-05-19", "reading_mi": 8, "reporter": "Title" },
+    { "recorded_on": "2020-02-14", "reading_mi": 44100, "reporter": "Service" },
+    { "recorded_on": "2021-11-03", "reading_mi": 88600, "reporter": "Title" },
+    { "recorded_on": "2022-09-08", "reading_mi": 51200, "reporter": "Inspection" },
+    { "recorded_on": "2023-06-27", "reading_mi": 104200, "reporter": "Title" },
+    { "recorded_on": "2025-08-11", "reading_mi": 143900, "reporter": "Inspection" }
+  ],
+  "loss_and_damage": {
+    "is_total_loss": false,
+    "airbag_deployed": false,
+    "incidents": []
+  },
+  "auction_history": {
+    "sale_count": 1,
+    "photo_count": 24,
+    "last_sale_date": "2025-08-20",
+    "last_sale_usd": 11200,
+    "yard_location": "Houston, TX",
+    "run_condition": "Run & Drive",
+    "photo_urls": []
+  }
+}

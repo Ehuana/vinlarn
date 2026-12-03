@@ -1,0 +1,144 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { loadConfig } from "../server/env.js";
+import { getOrBuildPreview } from "../server/preview.js";
+
+function createFakeDb() {
+  const previews = new Map();
+  const reports = new Map();
+  const logs = [];
+
+  return {
+    previews,
+    reports,
+    logs,
+    prepare(sql) {
+      return {
+        bind(...args) {
+          return {
+            async first() {
+              if (sql.includes("FROM vin_reports WHERE vin = ?")) {
+                return reports.get(args[0]) ?? null;
+              }
+              if (sql.includes("FROM vin_previews WHERE vin = ? AND expires_at > ?")) {
+                const row = previews.get(args[0]);
+                return row && row.expires_at > args[1] ? row : null;
+              }
+              if (sql.includes("FROM vin_previews WHERE vin = ?")) {
+                return previews.get(args[0]) ?? null;
+              }
+              if (sql.includes("COUNT(*) AS cnt FROM api_logs") && sql.includes("route LIKE")) {
+                const prefix = String(args[0]).replace(/%$/, "");
+                const since = args[1];
+                const cnt = logs.filter(
+                  (l) => l.kind === "upstream" && l.route.startsWith(prefix) && !l.ok && l.ts > since
+                ).length;
+                return { cnt };
+              }
+              return null;
+            },
+            async run() {
+              if (sql.includes("INSERT INTO vin_previews")) {
+                const [vin, decoded_json, availability_json, has_records, provider, fetched_at, expires_at] = args;
+                previews.set(vin, {
+                  vin,
+                  decoded_json,
+                  availability_json,
+                  has_records,
+                  provider,
+                  fetched_at,
+                  expires_at
+                });
+                return { meta: { changes: 1 } };
+              }
+              return { meta: { changes: 0 } };
+            }
+          };
+        }
+      };
+    }
+  };
+}
+
+test("preview succeeds when NHTSA is unreachable (dead port)", async () => {
+  const db = createFakeDb();
+  const config = loadConfig({
+    NHTSA_BASE_URL: "http://127.0.0.1:1",
+    VIN_PROVIDER_PRIMARY: "mock"
+  });
+  const logs = [];
+  const res = await getOrBuildPreview("2T2HK31U4G1234567", {
+    config,
+    db,
+    log: (e) => logs.push(e)
+  });
+
+  assert.equal(res.cacheHit, false);
+  assert.equal(res.data.availability.hasRecords, true);
+  assert.equal(res.data.vehicle.make, "Lexus");
+  assert.equal(res.data.vehicle.year, 2016);
+  const nhtsaLog = logs.find((l) => l.route === "nhtsa:decode");
+  assert.ok(nhtsaLog && nhtsaLog.ok === false, "expected failed nhtsa log");
+});
+
+test("preview fails over from primary mock to fallback mock2 when MOCK_FAIL=availability", async () => {
+  const db = createFakeDb();
+  const config = loadConfig({
+    NHTSA_BASE_URL: "http://127.0.0.1:1",
+    VIN_PROVIDER_PRIMARY: "mock",
+    VIN_PROVIDER_FALLBACK: "mock2",
+    MOCK_FAIL: "availability"
+  });
+  const logs = [];
+  const res = await getOrBuildPreview("JTDKN3DU4L1234567", {
+    config,
+    db,
+    log: (e) => logs.push(e)
+  });
+
+  assert.equal(res.data.availability.hasRecords, true);
+  const primaryAttempt = logs.find((l) => l.route === "broker:mock:availability");
+  const fallbackAttempt = logs.find((l) => l.route === "broker:mock2:availability");
+  assert.ok(primaryAttempt && primaryAttempt.ok === false);
+  assert.ok(fallbackAttempt && fallbackAttempt.ok === true);
+});
+
+test("second preview call hits cache with zero new upstream calls", async () => {
+  const db = createFakeDb();
+  const config = loadConfig({ NHTSA_BASE_URL: "http://127.0.0.1:1" });
+
+  const logs1 = [];
+  const first = await getOrBuildPreview("4T1BF3EK0J1234567", {
+    config,
+    db,
+    log: (e) => logs1.push(e)
+  });
+  assert.equal(first.cacheHit, false);
+  assert.equal(first.data.cached, false);
+  assert.ok(logs1.length >= 2);
+
+  const logs2 = [];
+  const second = await getOrBuildPreview("4T1BF3EK0J1234567", {
+    config,
+    db,
+    log: (e) => logs2.push(e)
+  });
+  assert.equal(second.cacheHit, true);
+  assert.equal(second.data.cached, true);
+  assert.equal(logs2.length, 0);
+});
+
+test("fail-closed config rejects production + mock or missing secrets", () => {
+  assert.throws(
+    () => loadConfig({ APP_ENV: "production", PAYMENT_MODE: "mock", DEMO_MODE: "false", IP_HASH_SALT: "x", ADMIN_TOKEN: "y", KHQR_ACCOUNT_ID: "a@b" }),
+    /CONFIG_ERROR|forbidden/
+  );
+  assert.throws(
+    () => loadConfig({ APP_ENV: "production", PAYMENT_MODE: "bakong", DEMO_MODE: "true", IP_HASH_SALT: "x", ADMIN_TOKEN: "y", KHQR_ACCOUNT_ID: "a@b" }),
+    /CONFIG_ERROR|forbidden/
+  );
+  assert.throws(
+    () => loadConfig({ APP_ENV: "production", PAYMENT_MODE: "bakong", DEMO_MODE: "false" }),
+    /CONFIG_ERROR|required/
+  );
+});

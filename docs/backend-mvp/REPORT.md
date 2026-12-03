@@ -11,14 +11,14 @@
 
 | Phase | Status | Commit | Notes (one line) |
 |---|---|---|---|
-| 0 Scaffold and restructure | ✅ done | pending | Moved V1 to `public/`, added `wrangler.toml`, D1 schema, `/api/health`, `/api/config`, tests, smoke |
-| 1 Preview | ⬜ not started | — | — |
+| 0 Scaffold and restructure | ✅ done | `f220e9a` | Moved V1 to `public/`, added `wrangler.toml`, D1 schema, `/api/health`, `/api/config`, tests, smoke |
+| 1 Preview | ✅ done | pending | Added `/api/preview`, NHTSA decoder, mock/mock2 failover, D1 preview cache, rate limit |
 | 2 Checkout + KHQR | ⬜ not started | — | — |
 | 3 Fulfillment + LLM | ⬜ not started | — | — |
 | 4 Frontend integration | ⬜ not started | — | — |
 | 4b R2 photos (optional) | ⬜ not started | — | Skipped pending Q6 legal approval |
 
-**Test totals:** `node --test tests/*.test.mjs` → 5 passed / 0 failed · `smoke.mjs --phase 0` → 8 passed / 0 failed
+**Test totals:** `node --test tests/*.test.mjs` → 11 passed / 0 failed · `smoke.mjs --phase 1` → 17 passed / 0 failed
 
 ---
 
@@ -118,6 +118,71 @@ Summary: 8 passed, 0 failed
 - Recommend adding a Cloudflare WAF rate-limiting rule in production in addition to the D1-backed rate limit.
 - Pages Functions have no cron trigger; retention cleanup for `api_logs` (>90 days) and stale `PENDING` orders will be run lazily or via a separate cron Worker later.
 
+### Phase 1: Free VIN preview (`GET /api/preview`)
+
+**What was built**
+- `server/nhtsa.js`: US NHTSA vPIC decoder with 8s timeout, soft-fail, `fuel` & `origin` (`PlantCountry`) mapping, and `mergeVehicleFields()`.
+- `server/providers/contract.js`: v1.0 contract constants, typed provider errors, and `assertNormalized()`.
+- `server/providers/mock.js` + `server/providers/fixtures/{prius,lexus,camry}.json`: raw-ish provider payloads with real `normalize()` logic, plus `mock2` fallback instance.
+- `server/providers/index.js`: primary → fallback orchestrator with 5-failures-in-5-min circuit breaker backed by `api_logs`.
+- `server/preview.js`, `functions/api/preview.js`, and D1 `vin_previews` + rate-limiting queries in `server/db.js`.
+
+**Files added / changed / deleted**
+| Path | A/M/D | Purpose |
+|---|---|---|
+| `server/nhtsa.js` | A | NHTSA vPIC decode & merge |
+| `server/providers/contract.js` | A | Contract v1.0 validator & provider error classes |
+| `server/providers/mock.js` | A | Mock provider (`mock`, `mock2`) & `normalizeMockPayload()` |
+| `server/providers/fixtures/{prius,lexus,camry}.json` | A | Raw-ish broker payloads for the 3 demo VINs |
+| `server/providers/index.js` | A | Failover orchestrator & circuit breaker |
+| `server/preview.js` | A | Shared free-preview flow (§3.4) |
+| `server/db.js` | M | Added `vin_previews`, `vin_reports`, rate-limit, and provider-failure queries |
+| `functions/api/preview.js` | A | Rate-limited `GET /api/preview?vin=` handler |
+| `tests/{normalize,preview}.test.mjs` | A | Unit tests for normalization, NHTSA dead-port, failover, cache, fail-closed env |
+| `scripts/smoke.mjs` | M | Added Phase 1 HTTP smoke tests |
+
+**Commands run and evidence**
+```text
+> node --test tests/*.test.mjs
+ℹ tests 11 | pass 11 | fail 0
+
+> node scripts/smoke.mjs http://localhost:8788 --phase 1
+PASS  GET /api/preview?vin=ABC -> 400 INVALID_VIN/length
+PASS  GET /api/preview with O -> 400 INVALID_VIN/chars
+PASS  GET /api/preview bad check digit -> 400 INVALID_VIN/checkdigit
+PASS  GET /api/preview?vin=JTDKN3DU4L1234567 -> 200 with records and no paid leaks
+PASS  GET /api/preview?vin=2T2HK31U4G1234567 -> 200 with records and no paid leaks
+PASS  GET /api/preview?vin=4T1BF3EK0J1234567 -> 200 with records and no paid leaks
+PASS  GET /api/preview valid unknown VIN -> 200 hasRecords:false
+PASS  Second GET /api/preview for cached VIN returns cached:true
+PASS  21 preview requests in 1 minute from same IP -> 21st returns 429
+Summary: 17 passed, 0 failed
+
+> npx --yes wrangler@4.170.0 d1 execute vinlarn --local --command "SELECT vin, has_records, provider, fetched_at FROM vin_previews;"
+JTDKN3DU4L1234567 | has_records: 1 | provider: mock
+2T2HK31U4G1234567 | has_records: 1 | provider: mock
+4T1BF3EK0J1234567 | has_records: 1 | provider: mock
+1HGCM82633A004352 | has_records: 0 | provider: mock
+```
+
+**Definition of Done checklist**
+- [x] Invalid VINs return 400 `INVALID_VIN` (`length`, `chars`, `checkdigit`)
+- [x] 3 mock VINs return 200 with `hasRecords:true`, non-zero counts, 8 sections, and zero paid-field leaks
+- [x] Valid non-fixture VIN (`1HGCM82633A004352`) returns 200 `hasRecords:false`
+- [x] Second call returns `cached:true` with `cache_hit=1` in `api_logs` and no new upstream rows
+- [x] NHTSA unreachable (dead port) still returns 200 (`tests/preview.test.mjs`)
+- [x] Primary fail (`MOCK_FAIL=availability`) fails over to `mock2` and logs both attempts (`tests/preview.test.mjs`)
+- [x] 21st request in 1 minute from same IP returns 429 `RATE_LIMITED` (`smoke.mjs --phase 1`)
+
+**Deviations from PLAN**
+- In `server/providers/fixtures/camry.json`, the 4th title event uses `raw_brand: "CLEAN"` (instead of `"ODOMETER"` from V1 `mock-data.js`) so that Phase 3's deterministic rules engine produces `verdict: "warn"` with `odometer = warn / ROLLBACK SUSPECT`, matching PLAN §5.4's acceptance test.
+
+**Defaults I chose**
+- Registered `mock2` in `server/providers/index.js` as a second mock instance that ignores `MOCK_FAIL` for failover testing.
+
+**Known issues / follow-ups**
+- None.
+
 ---
 
 ## 4. Verifications PLAN asked for specifically
@@ -147,7 +212,42 @@ None.
 
 ## 6. Sample outputs (for human review)
 
-Pending Phase 1 and Phase 3.
+**Preview response, Lexus fixture**
+```json
+{
+  "ok": true,
+  "data": {
+    "vin": "2T2HK31U4G1234567",
+    "cached": false,
+    "vehicle": {
+      "year": 2016,
+      "make": "Lexus",
+      "model": "RX 350",
+      "trim": "Base",
+      "body": "SUV, 4-door",
+      "engine": "3.5L V6",
+      "drive": "AWD",
+      "fuel": "Gasoline",
+      "origin": "Canada-built (imported to US)",
+      "mileage": 118400
+    },
+    "availability": {
+      "hasRecords": true,
+      "counts": {
+        "titleRecords": 4,
+        "odometerReadings": 5,
+        "auctionSales": 1,
+        "photos": 32
+      },
+      "sections": ["title", "salvage", "flood", "odometer", "owners", "lien", "airbag", "accident"],
+      "source": "provider"
+    },
+    "price": { "usdCents": 399, "khr": 16000, "currency": "USD" }
+  }
+}
+```
+
+**Full report, Lexus fixture** (pending Phase 3)
 
 ---
 

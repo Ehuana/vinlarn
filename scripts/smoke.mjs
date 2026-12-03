@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* ═══════════════════════════════════════════
    scripts/smoke.mjs — End-to-end HTTP smoke test
-   Usage: node scripts/smoke.mjs http://localhost:8788 --phase 0
+   Usage: node scripts/smoke.mjs http://localhost:8788 --phase 1
    ═══════════════════════════════════════════ */
 
 import assert from "node:assert/strict";
@@ -80,9 +80,84 @@ async function runPhase0() {
   }
 }
 
+async function runPhase1() {
+  const testIp = `198.51.100.${Math.floor(Math.random() * 200) + 10}`;
+  const hdrs = { "cf-connecting-ip": testIp };
+
+  await check("GET /api/preview?vin=ABC -> 400 INVALID_VIN/length", async () => {
+    const { res, body } = await fetchJson("/api/preview?vin=ABC", { headers: hdrs });
+    assert.equal(res.status, 400);
+    assert.equal(body.ok, false);
+    assert.equal(body.error.code, "INVALID_VIN");
+    assert.equal(body.error.reason, "length");
+  });
+
+  await check("GET /api/preview with O -> 400 INVALID_VIN/chars", async () => {
+    const { res, body } = await fetchJson("/api/preview?vin=JTDKN3DU4L123456O", { headers: hdrs });
+    assert.equal(res.status, 400);
+    assert.equal(body.error.code, "INVALID_VIN");
+    assert.equal(body.error.reason, "chars");
+  });
+
+  await check("GET /api/preview bad check digit -> 400 INVALID_VIN/checkdigit", async () => {
+    const { res, body } = await fetchJson("/api/preview?vin=JTDKN3DU9L1234567", { headers: hdrs });
+    assert.equal(res.status, 400);
+    assert.equal(body.error.code, "INVALID_VIN");
+    assert.equal(body.error.reason, "checkdigit");
+  });
+
+  const leakRegex = /SALVAGE|FLOOD|ROLLBACK|\bfail\b|\bwarn\b/;
+  for (const vin of ["JTDKN3DU4L1234567", "2T2HK31U4G1234567", "4T1BF3EK0J1234567"]) {
+    await check(`GET /api/preview?vin=${vin} -> 200 with records and no paid leaks`, async () => {
+      const { res, body, text } = await fetchJson(`/api/preview?vin=${vin}`, { headers: hdrs });
+      assert.equal(res.status, 200);
+      assert.equal(body.ok, true);
+      assert.equal(body.data.vin, vin);
+      assert.equal(body.data.availability.hasRecords, true);
+      assert.ok(body.data.availability.counts.titleRecords > 0);
+      assert.equal(body.data.availability.sections.length, 8);
+      assert.equal(leakRegex.test(text), false, `paid info leaked in preview: ${text}`);
+    });
+  }
+
+  await check("GET /api/preview valid unknown VIN -> 200 hasRecords:false", async () => {
+    // 1HGCM82633A004352 has valid ISO 3779 check digit '3'
+    const { res, body } = await fetchJson("/api/preview?vin=1HGCM82633A004352", { headers: hdrs });
+    assert.equal(res.status, 200);
+    assert.equal(body.ok, true);
+    assert.equal(body.data.availability.hasRecords, false);
+  });
+
+  await check("Second GET /api/preview for cached VIN returns cached:true", async () => {
+    const { res, body } = await fetchJson("/api/preview?vin=2T2HK31U4G1234567", { headers: hdrs });
+    assert.equal(res.status, 200);
+    assert.equal(body.ok, true);
+    assert.equal(body.data.cached, true);
+  });
+
+  await check("21 preview requests in 1 minute from same IP -> 21st returns 429", async () => {
+    const rlIp = `203.0.113.${Math.floor(Math.random() * 200) + 10}`;
+    let got429 = false;
+    for (let i = 1; i <= 21; i++) {
+      const { res, body } = await fetchJson("/api/preview?vin=JTDKN3DU4L1234567", {
+        headers: { "cf-connecting-ip": rlIp }
+      });
+      if (i <= 20) {
+        assert.equal(res.status, 200, `expected 200 on request #${i}, got ${res.status}`);
+      } else {
+        assert.equal(res.status, 429, `expected 429 on request #21, got ${res.status}`);
+        assert.equal(body.error.code, "RATE_LIMITED");
+        got429 = true;
+      }
+    }
+    assert.equal(got429, true);
+  });
+}
+
 async function main() {
   console.log(`Running smoke tests against ${baseUrl} (up to phase ${targetPhase})...\n`);
   await runPhase0();
+  if (targetPhase >= 1) await runPhase1();
 
   console.log(`\nSummary: ${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);
