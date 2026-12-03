@@ -7,6 +7,7 @@
 import { initI18n, t, getLang } from "./i18n.js";
 import { normalizeVin, validateVin, decodeWmi, decodeYear } from "./vin-utils.js";
 import { EXAMPLE_VINS } from "./examples.js";
+import { CONTACT } from "./site.js";
 import {
   ApiError,
   getConfig,
@@ -33,6 +34,7 @@ const LOW_TIME_S = 120;
 
 const state = {
   step: 1,
+  page: null, // "about" | "contact" while an info page is open, over the current step
   config: {
     demoMode: false,
     paymentMode: "mock",
@@ -259,10 +261,56 @@ function formatDateTime(iso, lang) {
 
 const PANELS = { search: 1, preview: 2, checkout: 3, report: 4 };
 
+const PAGES = ["about", "contact"];
+
+/** Shows the info page (if any) or the current step, and the header progress only for steps. */
+function renderPanels() {
+  const page = state.page;
+  Object.entries(PANELS).forEach(([name, n]) => {
+    const panel = $(`#panel-${name}`);
+    if (panel) panel.hidden = !!page || n !== state.step;
+  });
+  PAGES.forEach((name) => ($(`#panel-${name}`).hidden = name !== page));
+  $(".progress-wrap").hidden = !!page;
+  $$(".footer-nav a").forEach((a) => {
+    if (a.getAttribute("href") === `#${page}`) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  });
+}
+
+const pageFromHash = () => {
+  const h = location.hash.slice(1);
+  return PAGES.includes(h) ? h : null;
+};
+
+/** Follows #about / #contact (footer links, browser Back/Forward). */
+function route() {
+  const page = pageFromHash();
+  if (page === state.page) return;
+  state.page = page;
+  if (page === "contact") renderContact();
+  transition(() => {
+    renderPanels();
+    window.scrollTo(0, 0);
+  });
+}
+
+/** Leaves an info page and returns to the step the user was on. */
+function leavePage() {
+  if (!state.page) return;
+  history.replaceState(null, "", location.pathname + location.search);
+  route();
+}
+
 /** Switches panel. State changes are synchronous; the DOM swap is animated. */
 function goTo(step) {
   const from = state.step;
   state.step = step;
+  if (state.page) {
+    // A step change (e.g. a report that became ready) closes any open info page.
+    state.page = null;
+    history.replaceState(null, "", location.pathname + location.search);
+  }
 
   if (step !== 3) {
     stopPayTimer();
@@ -271,10 +319,7 @@ function goTo(step) {
 
   return transition(() => {
     const cur = state.step;
-    Object.entries(PANELS).forEach(([name, n]) => {
-      const panel = $(`#panel-${name}`);
-      if (panel) panel.hidden = n !== cur;
-    });
+    renderPanels();
 
     $$("#progress .step").forEach((el, i) => {
       const n = i + 1;
@@ -1077,6 +1122,55 @@ function renderReport() {
     </div>`;
 }
 
+/* ── contact page ───────────────────────── */
+
+function contactRow({ href, iconName, labelKey, value, external }) {
+  return `<li>
+    <a class="contact-row" href="${esc(href)}"${external ? ' target="_blank" rel="noopener"' : ""}>
+      <span class="contact-icon" aria-hidden="true">${icon(iconName)}</span>
+      <span class="contact-main">
+        <span class="contact-k">${esc(t(labelKey))}</span>
+        <span class="contact-v">${esc(value)}</span>
+      </span>
+      ${icon("chevron", "ico-sm")}
+    </a>
+  </li>`;
+}
+
+/** The newest order reference this browser knows, so a user can quote it when asking for help. */
+function latestOrderRef() {
+  const items = [getPendingOrder(), ...getUnlockedList()].filter((o) => o && o.ref);
+  items.sort((a, b) => (b.at || 0) - (a.at || 0));
+  return items[0]?.ref || null;
+}
+
+function renderContact() {
+  const lang = getLang();
+  const c = CONTACT || {};
+  const tg = String(c.telegram || "").replace(/^@/, "").trim();
+  const email = String(c.email || "").trim();
+  const phone = String(c.phone || "").trim();
+  const hours = c.hours?.[lang] || c.hours?.en || "";
+
+  const rows = [
+    tg && contactRow({ href: `https://t.me/${encodeURIComponent(tg)}`, iconName: "send", labelKey: "contact.telegram", value: "@" + tg, external: true }),
+    phone && contactRow({ href: `tel:${phone.replace(/[^\d+]/g, "")}`, iconName: "phone", labelKey: "contact.phone", value: phone }),
+    email && contactRow({ href: `mailto:${email}`, iconName: "mail", labelKey: "contact.email", value: email })
+  ].filter(Boolean);
+
+  $("#contact-list").innerHTML = rows.length
+    ? rows.join("") +
+      (hours
+        ? `<li><div class="contact-row is-static"><span class="contact-icon" aria-hidden="true">${icon("clock")}</span><span class="contact-main"><span class="contact-k">${esc(t("contact.hours"))}</span><span class="contact-v">${esc(hours)}</span></span></div></li>`
+        : "")
+    : `<li class="contact-empty">${icon("info", "ico-sm")}<span>${esc(t("contact.none"))}</span></li>`;
+
+  const ref = latestOrderRef();
+  $("#contact-ref").innerHTML = ref
+    ? `<div class="ref-row"><span>${esc(t("contact.lastRef"))}</span><span class="ref-v"><span class="mono">${esc(ref)}</span>${copyBtn(ref)}</span></div>`
+    : "";
+}
+
 /* ── event wiring ───────────────────────── */
 
 async function submitVin(rawVin) {
@@ -1257,7 +1351,7 @@ async function init() {
   document.addEventListener(
     "pointerdown",
     (e) => {
-      const el = e.target.closest(".btn, .row-btn, .field-btn, .icon-btn, .lang-btn, .link-btn");
+      const el = e.target.closest(".btn, .row-btn, .field-btn, .icon-btn, .lang-btn, .link-btn, .footer-nav a, .contact-row");
       if (el && !el.disabled) haptic(el.classList.contains("lang-btn") ? "select" : "tap");
     },
     { passive: true }
@@ -1267,6 +1361,11 @@ async function init() {
     const copy = e.target.closest("[data-copy]");
     if (copy) {
       handleCopy(copy);
+      return;
+    }
+
+    if (e.target.closest("[data-leave-page]")) {
+      leavePage();
       return;
     }
 
@@ -1306,6 +1405,7 @@ async function init() {
 
   document.addEventListener("vinlarn:langchange", () => {
     renderStepText();
+    if (state.page === "contact") renderContact();
     renderExamples();
     renderRecent();
     updateVinUi();
@@ -1317,11 +1417,16 @@ async function init() {
     if (state.report) renderReport();
   });
 
+  window.addEventListener("hashchange", route);
+
   // Resume pending checkout after page reload
   const pending = getPendingOrder();
   if (pending) {
     await resumePendingOrder(pending);
   }
+
+  // Opened directly at /#about or /#contact
+  route();
 }
 
 init();

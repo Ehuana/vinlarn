@@ -100,7 +100,7 @@ strong { color: var(--ink); font-weight: 700; }
 
 
 /* Header, content and footer share one centred column whose width follows the screen. */
-.app-bar, .progress-wrap, .app-main, .app-footer > p { width: 100%; max-width: var(--wrap); margin-inline: auto; }
+.app-bar, .progress-wrap, .app-main, .app-footer > p, .footer-nav { width: 100%; max-width: var(--wrap); margin-inline: auto; }
 
 .app-header {
   position: sticky;
@@ -671,6 +671,48 @@ html[data-lang="km"] .summary-text { line-height: 1.95; }
 .rep-actions { margin-top: 24px; display: grid; gap: 10px; }
 .rep-actions .btn + .btn { margin-top: 0; }
 
+/* ── about & contact pages ──────────────── */
+
+.page-wrap { max-width: 720px; margin-inline: auto; }
+.page-text { margin-top: 10px; font-size: 17px; color: var(--ink-body); line-height: 1.7; }
+html[data-lang="km"] .page-text { line-height: 1.9; }
+.card-warn { background: var(--warn-bg); border-color: var(--warn-line); }
+.card-warn .h2 { color: #92400E; }
+.page-cta { margin-top: 20px; }
+.page-wrap .how-to { margin-top: 14px; }
+
+.contact-list li + li { border-top: 1px solid var(--line); }
+.contact-row {
+  display: flex; align-items: center; gap: 14px;
+  min-height: 68px;
+  padding: 10px 4px;
+  color: var(--ink);
+  text-decoration: none;
+  border-radius: 10px;
+  transition: background var(--t-fast) ease;
+}
+a.contact-row:hover { background: var(--surface-sunk); }
+.contact-row > .ico { color: var(--ink-faint); }
+.contact-icon { flex: 0 0 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; background: var(--accent-soft); color: var(--accent); }
+.contact-main { display: flex; flex-direction: column; flex: 1 1 auto; }
+.contact-k { font-size: 14px; color: var(--ink-muted); line-height: 1.5; }
+.contact-v { font-size: 18px; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
+.contact-empty { display: flex; gap: 10px; align-items: flex-start; font-size: 16px; color: var(--ink-muted); }
+.contact-empty .ico { margin-top: 3px; }
+
+/* footer links */
+.footer-nav { display: flex; justify-content: center; flex-wrap: wrap; gap: 4px 8px; margin-bottom: 8px; }
+.footer-nav a {
+  display: inline-flex; align-items: center;
+  min-height: 44px; padding: 0 14px;
+  border-radius: 10px;
+  font-size: 16px; font-weight: 600;
+  color: var(--accent);
+  text-decoration: none;
+}
+.footer-nav a:hover { background: var(--surface-sunk); text-decoration: underline; text-underline-offset: 3px; }
+.footer-nav a[aria-current="page"] { color: var(--ink); background: var(--surface-sunk); }
+
 /* ── toasts ─────────────────────────────── */
 
 .toasts {
@@ -775,7 +817,7 @@ html[data-lang="km"] .summary-text { line-height: 1.95; }
 }
 
 @media print {
-  .app-header, .app-footer, .rep-actions, .toasts, .icon-btn { display: none !important; }
+  .app-header, .app-footer, .rep-actions, .toasts, .icon-btn, .page-cta { display: none !important; }
   body { background: #fff; padding: 0; }
   .app-shell { max-width: none; border: 0; box-shadow: none; }
   :root { --wrap: 100%; }

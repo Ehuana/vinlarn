@@ -215,9 +215,72 @@
       <div id="report-body"></div>
     </section>
 
+    <!-- ══ ABOUT (#about) ══ -->
+    <section class="panel page" id="panel-about" hidden>
+      <div class="page-wrap">
+        <div class="panel-head">
+          <h1 class="h1" data-i18n="about.title"></h1>
+          <p class="lede" data-i18n="about.lede"></p>
+        </div>
+
+        <section class="card">
+          <h2 class="h2" data-i18n="about.why.title"></h2>
+          <p class="page-text" data-i18n="about.why.body"></p>
+        </section>
+
+        <section class="card">
+          <h2 class="h2" data-i18n="about.how.title"></h2>
+          <ol class="how-to">
+            <li><span class="how-n">1</span><span data-i18n="about.how.1"></span></li>
+            <li><span class="how-n">2</span><span data-i18n="about.how.2"></span></li>
+            <li><span class="how-n">3</span><span data-i18n="about.how.3"></span></li>
+            <li><span class="how-n">4</span><span data-i18n="about.how.4"></span></li>
+          </ol>
+        </section>
+
+        <section class="card">
+          <h2 class="h2" data-i18n="about.data.title"></h2>
+          <p class="page-text" data-i18n="about.data.body"></p>
+        </section>
+
+        <section class="card card-warn">
+          <h2 class="h2" data-i18n="about.limits.title"></h2>
+          <p class="page-text" data-i18n="about.limits.body"></p>
+        </section>
+
+        <button class="btn btn-primary page-cta" type="button" data-leave-page data-i18n="about.cta"></button>
+      </div>
+    </section>
+
+    <!-- ══ CONTACT (#contact) ══ -->
+    <section class="panel page" id="panel-contact" hidden>
+      <div class="page-wrap">
+        <div class="panel-head">
+          <h1 class="h1" data-i18n="contact.title"></h1>
+          <p class="lede" data-i18n="contact.lede"></p>
+        </div>
+
+        <div class="card">
+          <ul class="contact-list" id="contact-list"></ul>
+        </div>
+
+        <section class="card">
+          <h2 class="h2" data-i18n="contact.paid.title"></h2>
+          <p class="page-text" data-i18n="contact.paid.body"></p>
+          <div id="contact-ref"></div>
+        </section>
+
+        <button class="btn btn-ghost" type="button" data-leave-page data-i18n="nav.back"></button>
+      </div>
+    </section>
+
   </main>
 
   <footer class="app-footer">
+    <nav class="footer-nav" aria-label="VinLarn">
+      <a href="#about" data-i18n="nav.about"></a>
+      <a href="#contact" data-i18n="nav.contact"></a>
+    </nav>
     <p data-i18n="footer.note"></p>
   </footer>
 </div>
