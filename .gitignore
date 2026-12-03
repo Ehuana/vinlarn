@@ -60,4 +60,4 @@ temp/
 *.orig
 
 # ── 5. Project rules stay committed ────────
-AGENTS.md
+!AGENTS.md

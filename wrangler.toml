@@ -1,0 +1,56 @@
+# Wrangler pinned via: npx wrangler@4.170.0   (recorded in docs/backend-mvp/REPORT.md)
+name = "vinlarn"
+pages_build_output_dir = "./public"
+compatibility_date = "2026-12-03"
+
+[vars]
+APP_ENV = "development"
+PAYMENT_MODE = "mock"
+VIN_PROVIDER_PRIMARY = "mock"
+VIN_PROVIDER_FALLBACK = ""
+FALLBACK_ON_EMPTY = "false"
+PRICE_USD_CENTS = "399"
+PRICE_KHR = "16000"
+ORDER_TTL_SECONDS = "600"
+PREVIEW_TTL_DAYS = "30"
+LLM_ENABLED = "false"
+LLM_MODEL = "claude-opus-5-5"
+DEMO_MODE = "true"
+KHQR_MERCHANT_NAME = "VinLarn"
+KHQR_MERCHANT_CITY = "Phnom Penh"
+KHQR_ACCOUNT_ID = ""
+KHQR_ACCOUNT_TYPE = "individual"
+KHQR_MCC = "5999"
+RATE_LIMIT_PREVIEW_PER_MIN = "20"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "vinlarn"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+# Phase 4b only (optional):
+# [[r2_buckets]]
+# binding = "MEDIA"
+# bucket_name = "vinlarn-media"
+
+# Pages env blocks do not inherit top-level [vars]; repeat every required var.
+[env.production.vars]
+APP_ENV = "production"
+PAYMENT_MODE = "bakong"
+VIN_PROVIDER_PRIMARY = "mock"
+VIN_PROVIDER_FALLBACK = ""
+FALLBACK_ON_EMPTY = "false"
+PRICE_USD_CENTS = "399"
+PRICE_KHR = "16000"
+ORDER_TTL_SECONDS = "600"
+PREVIEW_TTL_DAYS = "30"
+LLM_ENABLED = "false"
+LLM_MODEL = "claude-opus-5-5"
+DEMO_MODE = "false"
+KHQR_MERCHANT_NAME = "VinLarn"
+KHQR_MERCHANT_CITY = "Phnom Penh"
+KHQR_ACCOUNT_ID = ""
+KHQR_ACCOUNT_TYPE = "individual"
+KHQR_MCC = "5999"
+RATE_LIMIT_PREVIEW_PER_MIN = "20"
