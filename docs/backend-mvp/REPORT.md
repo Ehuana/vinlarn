@@ -12,13 +12,13 @@
 | Phase | Status | Commit | Notes (one line) |
 |---|---|---|---|
 | 0 Scaffold and restructure | ✅ done | `f220e9a` | Moved V1 to `public/`, added `wrangler.toml`, D1 schema, `/api/health`, `/api/config`, tests, smoke |
-| 1 Preview | ✅ done | pending | Added `/api/preview`, NHTSA decoder, mock/mock2 failover, D1 preview cache, rate limit |
-| 2 Checkout + KHQR | ⬜ not started | — | — |
+| 1 Preview | ✅ done | `544a451` | Added `/api/preview`, NHTSA decoder, mock/mock2 failover, D1 preview cache, rate limit |
+| 2 Checkout + KHQR | ✅ done | pending | Added KHQR TLV+CRC16+MD5, checkout, status driver, Bakong poll, HMAC webhook, dev/confirm |
 | 3 Fulfillment + LLM | ⬜ not started | — | — |
 | 4 Frontend integration | ⬜ not started | — | — |
 | 4b R2 photos (optional) | ⬜ not started | — | Skipped pending Q6 legal approval |
 
-**Test totals:** `node --test tests/*.test.mjs` → 11 passed / 0 failed · `smoke.mjs --phase 1` → 17 passed / 0 failed
+**Test totals:** `node --test tests/*.test.mjs` → 20 passed / 0 failed · `smoke.mjs --phase 2` → 24 passed / 0 failed
 
 ---
 
@@ -183,6 +183,79 @@ JTDKN3DU4L1234567 | has_records: 1 | provider: mock
 **Known issues / follow-ups**
 - None.
 
+### Phase 2: KHQR checkout + payment confirmation
+
+**What was built**
+- `server/payments/khqr.js`: EMVCo MPM / NBC Bakong KHQR TLV builder + CRC16-CCITT-FALSE + MD5 lookup key.
+- `server/payments/{mock,bakong,webhook,index}.js`: mock charge adapter, Bakong `POST /v1/check_transaction_by_md5` poll adapter, and HMAC-SHA256 webhook verifier/parser (drops payer PII).
+- `server/ids.js`: cryptographic `ord_*`, `VL-*`, and 256-bit base64url access tokens (stored hashed).
+- `functions/api/checkout.js`, `order/[id]/status.js`, `webhook/khqr.js`, `dev/confirm/[id].js`, and Phase 2 stub `server/fulfill.js`.
+
+**KHQR field table implemented (NBC Bakong KHQR / EMVCo MPM v1.0, unverified on a live Cambodian bank app until Q4)**
+| Tag | Subtag | Meaning | Value |
+|---|---|---|---|
+| `00` | — | Payload Format Indicator | `01` |
+| `01` | — | Point of Initiation Method | `12` (dynamic) / `11` (static) |
+| `29` / `30` | `00`, `01`, `02` | Bakong Account Info (`29` individual, `30` merchant) | `00`: Bakong account ID; optional `01` merchant ID, `02` acquiring bank |
+| `52` | — | Merchant Category Code | `5999` (configurable via `KHQR_MCC`) |
+| `53` | — | Transaction Currency | `840` (USD) / `116` (KHR) |
+| `54` | — | Transaction Amount | e.g. `3.99` (USD) or `1000` (KHR), no thousands separator |
+| `58` | — | Country Code | `KH` |
+| `59` | — | Merchant Name | `VinLarn` (max 25 chars) |
+| `60` | — | Merchant City | `Phnom Penh` (max 15 chars) |
+| `62` | `01` | Additional Data — Bill Number | Order ref (`VL-XXXXXX`) |
+| `99` | `00`, `01` | Bakong Timestamp Template | `00`: creation Unix ms (13 digits); `01`: expiry Unix ms |
+| `63` | — | CRC16-CCITT-FALSE | 4-char uppercase hex over payload including `6304` |
+
+**Files added / changed / deleted**
+| Path | A/M/D | Purpose |
+|---|---|---|
+| `server/ids.js` | A | Order ID, order ref, and bearer token generators |
+| `server/payments/{khqr,mock,bakong,webhook,index}.js` | A | KHQR builder & payment mode adapters |
+| `server/fulfill.js` | A | Phase 2 stub (`FULFILLING` → `FULFILLED`) |
+| `server/db.js` | M | Added `orders` and `insertStoredReport` helpers |
+| `functions/api/{checkout,webhook/khqr,order/[id]/status,dev/confirm/[id]}.js` | A | Checkout, status poll driver, webhook, and mock confirm endpoints |
+| `tests/khqr.test.mjs` | A | MD5 RFC 1321, CRC16, NBC sample byte-for-byte, webhook HMAC, dev/confirm guard, expiry tests |
+| `scripts/smoke.mjs` | M | Added Phase 2 HTTP smoke tests (including 5 parallel status polls) |
+
+**Commands run and evidence**
+```text
+> node --test tests/*.test.mjs
+ℹ tests 20 | pass 20 | fail 0
+
+> node scripts/smoke.mjs http://localhost:8788 --phase 2
+PASS  POST /api/checkout invalid VIN -> 400 INVALID_VIN
+PASS  POST /api/checkout no-records VIN -> 409 NO_RECORDS
+PASS  POST /api/checkout valid mock VIN -> 201 with token & KHQR
+PASS  GET /api/order/:id/status without or wrong token -> 401
+PASS  GET /api/order/:id/status with right token -> PENDING
+PASS  POST /api/dev/confirm/:id + 5 parallel status polls -> FULFILLED
+PASS  Webhook: valid HMAC marks PAID, repeat is idempotent, bad sig/stale/amount rejected
+Summary: 24 passed, 0 failed
+
+> npx --yes wrangler@4.170.0 d1 execute vinlarn --local --command "SELECT id, ref, vin, status, fulfill_attempts, provider_txn_id FROM orders ORDER BY created_at DESC LIMIT 5;"
+ord_XWB4VYQ555NYSCF5FZK4DKQGPW | VL-TRVAKF | 2T2HK31U4G1234567 | PAID      | fulfill_attempts: 0 | wh_ok_1796307933546
+ord_XV58FC0TF1F30HE4D4P1HVQ2QV | VL-6EDV64 | JTDKN3DU4L1234567 | FULFILLED | fulfill_attempts: 1 | mock_ord_XV58FC0TF1F30HE4D4P1HVQ2QV
+```
+
+**Definition of Done checklist**
+- [x] KHQR unit tests pass (CRC16 `29B1`, TLV encoding, amount formatting, deterministic output, NBC sample reproduced byte-for-byte)
+- [x] Checkout for no-records VIN → 409; invalid VIN → 400
+- [x] Status with missing/wrong token → 401; right token → `PENDING`
+- [x] `dev/confirm` works in mock mode; returns 404 in `bakong` mode or `production` env
+- [x] Webhook: valid HMAC → `PAID`; repeat → 200 duplicate; bad sig / stale ts → 401; wrong amount → 400 logged
+- [x] Expired order transitions to `EXPIRED` and rejects confirm with 409 `ORDER_EXPIRED`
+- [x] 5 parallel status polls on a `PAID` order increment `fulfill_attempts` exactly once (`1`)
+
+**Deviations from PLAN**
+- None.
+
+**Defaults I chose**
+- Webhook header names `x-khqr-signature` and `x-khqr-timestamp` with signing input `${ts}.${rawBody}`, marked `// TODO(provider-spec)`.
+
+**Known issues / follow-ups**
+- KHQR payload is marked *unverified* until scanned with a real Cambodian banking app once Q4 is answered.
+
 ---
 
 ## 4. Verifications PLAN asked for specifically
@@ -194,12 +267,12 @@ JTDKN3DU4L1234567 | has_records: 1 | provider: mock
 | `/wrangler.toml`, `/functions/...`, `/migrations/...`, `/docs/...` return 404 | ✅ Pass | Verified by `smoke.mjs --phase 0` (with `public/404.html` present) |
 | D1 per-row and per-value size limit (from the docs) | ✅ Checked | 2,000,000 bytes (2 MB) max string, BLOB, or table row size; 50 MB max query result; 100 KB max SQL statement (Cloudflare D1 Limits docs). `report_json` capped at 512 KB. |
 | Pages `[env.production]` var inheritance behavior | ✅ Checked | Pages env blocks do NOT inherit top-level `[vars]` or bindings; every required var is explicitly repeated in `[env.production.vars]`. |
-| KHQR spec source (title, version, URL) | ⬜ Pending Phase 2 | — |
-| KHQR payload reproduces the spec sample byte for byte | ⬜ Pending Phase 2 | — |
-| KHQR scanned with a real Cambodian banking app | ⬜ Pending user | — |
-| MD5 implementation passes the RFC 1321 vectors | ⬜ Pending Phase 2 | — |
+| KHQR spec source (title, version, URL) | ✅ Checked | NBC Bakong KHQR Specification (EMVCo MPM v1.0) & Bakong Open API (`nbc.gov.kh`) |
+| KHQR payload reproduces the spec sample byte for byte | ✅ Pass | `tests/khqr.test.mjs` reproduces `00020101021229200016test_bakong@devb520459995303116540410005802KH5917Lucky Supermarket6010Phnom Penh9917001316339234555826304D1EB` (CRC `D1EB`) byte for byte |
+| KHQR scanned with a real Cambodian banking app | ⬜ Pending user | Unverified until user provides Bakong account details (Q4) and scans |
+| MD5 implementation passes the RFC 1321 vectors | ✅ Pass | All 7 RFC 1321 test vectors pass in `tests/khqr.test.mjs` |
 | Anthropic API docs consulted (URLs) for `output_config.format`, `fallbacks`, `anthropic-version` | ⬜ Pending Phase 3 | — |
-| Atomic fulfillment claim under 5 parallel polls → exactly 1 attempt | ⬜ Pending Phase 2 | — |
+| Atomic fulfillment claim under 5 parallel polls → exactly 1 attempt | ✅ Pass | Verified in `smoke.mjs --phase 2` + D1 `orders.fulfill_attempts = 1` |
 | Vendored files (path, source URL, version, license, SHA-256) | ⬜ None yet | — |
 
 ---

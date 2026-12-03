@@ -148,3 +148,143 @@ export async function getStoredReport(db, vin) {
     .bind(vin)
     .first();
 }
+
+export async function insertStoredReport(db, row) {
+  if (!db) return;
+  await db
+    .prepare(
+      `INSERT OR IGNORE INTO vin_reports
+        (vin, schema_version, report_json, verdict, title_brand, provider, provider_ref,
+         raw_r2_key, summary_km, summary_en, summary_source, summary_model,
+         fetched_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .bind(
+      row.vin,
+      row.schemaVersion,
+      row.reportJson,
+      row.verdict,
+      row.titleBrand ?? null,
+      row.provider,
+      row.providerRef ?? null,
+      row.rawR2Key ?? null,
+      row.summaryKm,
+      row.summaryEn,
+      row.summarySource,
+      row.summaryModel ?? null,
+      row.fetchedAt,
+      row.createdAt,
+      row.updatedAt
+    )
+    .run();
+}
+
+/* ── orders repository ───────────────────── */
+
+export async function createOrder(db, order) {
+  await db
+    .prepare(
+      `INSERT INTO orders
+        (id, ref, vin, status, amount_usd_cents, amount_khr, currency, payment_mode,
+         khqr_payload, khqr_md5, access_token_hash, lang, ip_hash, created_at, expires_at)
+       VALUES (?, ?, ?, 'PENDING', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .bind(
+      order.id,
+      order.ref,
+      order.vin,
+      order.amountUsdCents,
+      order.amountKhr ?? null,
+      order.currency,
+      order.paymentMode,
+      order.khqrPayload,
+      order.khqrMd5,
+      order.accessTokenHash,
+      order.lang,
+      order.ipHash ?? null,
+      order.createdAt,
+      order.expiresAt
+    )
+    .run();
+}
+
+export async function getOrderById(db, id) {
+  if (!db) return null;
+  return db.prepare(`SELECT * FROM orders WHERE id = ?`).bind(id).first();
+}
+
+export async function getOrderByRefOrMd5(db, { ref = null, md5 = null }) {
+  if (!db) return null;
+  if (ref) {
+    const byRef = await db.prepare(`SELECT * FROM orders WHERE ref = ?`).bind(ref).first();
+    if (byRef) return byRef;
+  }
+  if (md5) {
+    return db.prepare(`SELECT * FROM orders WHERE khqr_md5 = ?`).bind(md5).first();
+  }
+  return null;
+}
+
+export async function expireOrderIfPending(db, id, now) {
+  const res = await db
+    .prepare(`UPDATE orders SET status = 'EXPIRED' WHERE id = ? AND status = 'PENDING' AND expires_at < ?`)
+    .bind(id, now)
+    .run();
+  return (res?.meta?.changes ?? 0) > 0;
+}
+
+export async function updateLastPaymentCheck(db, id, now) {
+  await db
+    .prepare(`UPDATE orders SET last_payment_check_at = ? WHERE id = ?`)
+    .bind(now, id)
+    .run();
+}
+
+export async function markOrderPaid(db, { id, txnId, paidAt, allowLate = false }) {
+  const sql = allowLate
+    ? `UPDATE orders SET status = 'PAID', provider_txn_id = ?, paid_at = ?
+       WHERE id = ? AND status IN ('PENDING', 'EXPIRED')`
+    : `UPDATE orders SET status = 'PAID', provider_txn_id = ?, paid_at = ?
+       WHERE id = ? AND status = 'PENDING'`;
+  const res = await db.prepare(sql).bind(txnId, paidAt, id).run();
+  return (res?.meta?.changes ?? 0) > 0;
+}
+
+/**
+ * Atomically claims a PAID (or stale FULFILLING) order for fulfillment.
+ * Returns true iff this caller won the lock (meta.changes === 1).
+ */
+export async function claimOrderForFulfillment(db, { id, now, staleBefore }) {
+  const res = await db
+    .prepare(
+      `UPDATE orders
+       SET status = 'FULFILLING', fulfill_started_at = ?, fulfill_attempts = fulfill_attempts + 1
+       WHERE id = ? AND (status = 'PAID' OR (status = 'FULFILLING' AND fulfill_started_at < ?))`
+    )
+    .bind(now, id, staleBefore)
+    .run();
+  return (res?.meta?.changes ?? 0) === 1;
+}
+
+export async function markOrderFulfilled(db, { id, fulfilledAt }) {
+  const res = await db
+    .prepare(
+      `UPDATE orders SET status = 'FULFILLED', fulfilled_at = ?, last_error = NULL
+       WHERE id = ? AND status = 'FULFILLING'`
+    )
+    .bind(fulfilledAt, id)
+    .run();
+  return (res?.meta?.changes ?? 0) === 1;
+}
+
+export async function markOrderFulfillFailure(db, { id, errorCode, failedPermanently }) {
+  const nextStatus = failedPermanently ? "FAILED" : "PAID";
+  const res = await db
+    .prepare(
+      `UPDATE orders SET status = ?, last_error = ?
+       WHERE id = ? AND status = 'FULFILLING'`
+    )
+    .bind(nextStatus, errorCode ?? "FULFILL_ERROR", id)
+    .run();
+  return (res?.meta?.changes ?? 0) === 1;
+}

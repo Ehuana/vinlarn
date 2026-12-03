@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 /* ═══════════════════════════════════════════
    scripts/smoke.mjs — End-to-end HTTP smoke test
-   Usage: node scripts/smoke.mjs http://localhost:8788 --phase 1
+   Usage: node scripts/smoke.mjs http://localhost:8788 --phase 2
    ═══════════════════════════════════════════ */
 
 import assert from "node:assert/strict";
+import { hmacSha256Hex } from "../server/crypto.js";
 
 const args = process.argv.slice(2);
 const baseUrl = (args[0] || "http://localhost:8788").replace(/\/$/, "");
@@ -121,7 +122,6 @@ async function runPhase1() {
   }
 
   await check("GET /api/preview valid unknown VIN -> 200 hasRecords:false", async () => {
-    // 1HGCM82633A004352 has valid ISO 3779 check digit '3'
     const { res, body } = await fetchJson("/api/preview?vin=1HGCM82633A004352", { headers: hdrs });
     assert.equal(res.status, 200);
     assert.equal(body.ok, true);
@@ -154,10 +154,191 @@ async function runPhase1() {
   });
 }
 
+async function runPhase2() {
+  const testIp = `198.51.100.${Math.floor(Math.random() * 200) + 10}`;
+  const jsonHdrs = { "content-type": "application/json", "cf-connecting-ip": testIp };
+
+  await check("POST /api/checkout invalid VIN -> 400 INVALID_VIN", async () => {
+    const { res, body } = await fetchJson("/api/checkout", {
+      method: "POST",
+      headers: jsonHdrs,
+      body: JSON.stringify({ vin: "BAD", lang: "km" })
+    });
+    assert.equal(res.status, 400);
+    assert.equal(body.error.code, "INVALID_VIN");
+  });
+
+  await check("POST /api/checkout no-records VIN -> 409 NO_RECORDS", async () => {
+    const { res, body } = await fetchJson("/api/checkout", {
+      method: "POST",
+      headers: jsonHdrs,
+      body: JSON.stringify({ vin: "1HGCM82633A004352", lang: "en" })
+    });
+    assert.equal(res.status, 409);
+    assert.equal(body.error.code, "NO_RECORDS");
+  });
+
+  let order = null;
+  await check("POST /api/checkout valid mock VIN -> 201 with token & KHQR", async () => {
+    const { res, body } = await fetchJson("/api/checkout", {
+      method: "POST",
+      headers: jsonHdrs,
+      body: JSON.stringify({ vin: "JTDKN3DU4L1234567", lang: "km" })
+    });
+    assert.equal(res.status, 201);
+    assert.equal(body.ok, true);
+    assert.match(body.data.orderId, /^ord_/);
+    assert.match(body.data.ref, /^VL-/);
+    assert.ok(body.data.accessToken.length >= 32);
+    assert.ok(body.data.khqr.payload.startsWith("000201010212"));
+    assert.equal(body.data.khqr.md5.length, 32);
+    order = body.data;
+  });
+
+  await check("GET /api/order/:id/status without or wrong token -> 401", async () => {
+    const noTok = await fetchJson(`/api/order/${order.orderId}/status`);
+    assert.equal(noTok.res.status, 401);
+
+    const badTok = await fetchJson(`/api/order/${order.orderId}/status`, {
+      headers: { "x-order-token": "wrong-token" }
+    });
+    assert.equal(badTok.res.status, 401);
+  });
+
+  await check("GET /api/order/:id/status with right token -> PENDING", async () => {
+    const { res, body } = await fetchJson(`/api/order/${order.orderId}/status`, {
+      headers: { "x-order-token": order.accessToken }
+    });
+    assert.equal(res.status, 200);
+    assert.equal(body.data.status, "PENDING");
+    assert.equal(body.data.reportReady, false);
+  });
+
+  await check("POST /api/dev/confirm/:id + 5 parallel status polls -> FULFILLED", async () => {
+    const conf = await fetchJson(`/api/dev/confirm/${order.orderId}`, {
+      method: "POST",
+      headers: { "x-order-token": order.accessToken }
+    });
+    assert.equal(conf.res.status, 200);
+    assert.equal(conf.body.data.confirmed, true);
+
+    const polls = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        fetchJson(`/api/order/${order.orderId}/status`, {
+          headers: { "x-order-token": order.accessToken }
+        })
+      )
+    );
+    for (const p of polls) {
+      assert.equal(p.res.status, 200);
+      assert.ok(["FULFILLING", "FULFILLED"].includes(p.body.data.status));
+    }
+
+    const finalPoll = await fetchJson(`/api/order/${order.orderId}/status`, {
+      headers: { "x-order-token": order.accessToken }
+    });
+    assert.equal(finalPoll.body.data.status, "FULFILLED");
+    assert.equal(finalPoll.body.data.reportReady, true);
+  });
+
+  // Webhook checks (against local .dev.vars KHQR_WEBHOOK_SECRET=dev-webhook-secret)
+  const webhookSecret = process.env.KHQR_WEBHOOK_SECRET || "dev-webhook-secret";
+  let whOrder = null;
+  await check("Webhook: valid HMAC marks PAID, repeat is idempotent, bad sig/stale/amount rejected", async () => {
+    const co = await fetchJson("/api/checkout", {
+      method: "POST",
+      headers: jsonHdrs,
+      body: JSON.stringify({ vin: "2T2HK31U4G1234567", lang: "en" })
+    });
+    assert.equal(co.res.status, 201);
+    whOrder = co.body.data;
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const badAmountBody = JSON.stringify({
+      orderRef: whOrder.ref,
+      txnId: `wh_bad_${Date.now()}`,
+      amountCents: 100,
+      currency: "USD"
+    });
+    const badAmountSig = await hmacSha256Hex(webhookSecret, `${nowSec}.${badAmountBody}`);
+    const badAmountRes = await fetchJson("/api/webhook/khqr", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-khqr-timestamp": String(nowSec),
+        "x-khqr-signature": badAmountSig
+      },
+      body: badAmountBody
+    });
+    assert.equal(badAmountRes.res.status, 400);
+
+    const goodBody = JSON.stringify({
+      orderRef: whOrder.ref,
+      txnId: `wh_ok_${Date.now()}`,
+      amountCents: 399,
+      currency: "USD"
+    });
+
+    // Bad signature -> 401
+    const badSigRes = await fetchJson("/api/webhook/khqr", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-khqr-timestamp": String(nowSec),
+        "x-khqr-signature": "0".repeat(64)
+      },
+      body: goodBody
+    });
+    assert.equal(badSigRes.res.status, 401);
+
+    // Stale timestamp -> 401
+    const staleTs = nowSec - 600;
+    const staleSig = await hmacSha256Hex(webhookSecret, `${staleTs}.${goodBody}`);
+    const staleRes = await fetchJson("/api/webhook/khqr", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-khqr-timestamp": String(staleTs),
+        "x-khqr-signature": staleSig
+      },
+      body: goodBody
+    });
+    assert.equal(staleRes.res.status, 401);
+
+    // Valid signature -> 200
+    const goodSig = await hmacSha256Hex(webhookSecret, `${nowSec}.${goodBody}`);
+    const okRes = await fetchJson("/api/webhook/khqr", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-khqr-timestamp": String(nowSec),
+        "x-khqr-signature": goodSig
+      },
+      body: goodBody
+    });
+    assert.equal(okRes.res.status, 200);
+    assert.equal(okRes.body.data.received, true);
+
+    // Repeat same event -> 200 duplicate:true
+    const dupRes = await fetchJson("/api/webhook/khqr", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-khqr-timestamp": String(nowSec),
+        "x-khqr-signature": goodSig
+      },
+      body: goodBody
+    });
+    assert.equal(dupRes.res.status, 200);
+    assert.equal(dupRes.body.data.duplicate, true);
+  });
+}
+
 async function main() {
   console.log(`Running smoke tests against ${baseUrl} (up to phase ${targetPhase})...\n`);
   await runPhase0();
   if (targetPhase >= 1) await runPhase1();
+  if (targetPhase >= 2) await runPhase2();
 
   console.log(`\nSummary: ${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);
