@@ -2,6 +2,13 @@
    server/db.js — D1 helpers & repositories
    ═══════════════════════════════════════════ */
 
+export const MIGRATE_HINT = "npx wrangler@4.170.0 d1 migrations apply vinlarn --local";
+
+/** True when D1 is reachable but the migrations have not been applied. */
+export function isDbNotReadyError(err) {
+  return /no such table/i.test(String(err?.message ?? err ?? ""));
+}
+
 /** @param {any} db */
 export async function checkDbHealth(db) {
   if (!db) return false;

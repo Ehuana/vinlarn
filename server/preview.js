@@ -9,7 +9,34 @@ import { ApiError } from "./http.js";
 import { decodeVinNhtsa, mergeVehicleFields } from "./nhtsa.js";
 import { checkAvailabilityWithFailover } from "./providers/index.js";
 import { PREVIEW_SECTIONS } from "./providers/contract.js";
-import { getAnyPreview, getFreshPreview, getStoredReport, upsertPreview } from "./db.js";
+import {
+  getAnyPreview as dbGetAnyPreview,
+  getFreshPreview as dbGetFreshPreview,
+  getStoredReport as dbGetStoredReport,
+  upsertPreview as dbUpsertPreview
+} from "./db.js";
+
+/* The D1 cache is an optimisation for the free preview. If D1 is missing or
+   its tables are not migrated yet, carry on with NHTSA + the provider chain
+   instead of failing the request. */
+let warnedCache = false;
+function cacheSafe(fn, fallback) {
+  return async (...args) => {
+    try {
+      return await fn(...args);
+    } catch (err) {
+      if (!warnedCache) {
+        warnedCache = true;
+        console.warn(`[vinlarn] preview cache unavailable, continuing without it: ${err?.message ?? err}`);
+      }
+      return fallback;
+    }
+  };
+}
+const getStoredReport = cacheSafe(dbGetStoredReport, null);
+const getFreshPreview = cacheSafe(dbGetFreshPreview, null);
+const getAnyPreview = cacheSafe(dbGetAnyPreview, null);
+const upsertPreview = cacheSafe(dbUpsertPreview, undefined);
 
 function sanitizePreviewVehicle(v) {
   return {

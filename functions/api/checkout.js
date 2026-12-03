@@ -8,7 +8,7 @@ import { getOrBuildPreview } from "../../server/preview.js";
 import { generateAccessToken, generateOrderId, generateOrderRef } from "../../server/ids.js";
 import { sha256Hex } from "../../server/crypto.js";
 import { getPaymentAdapter } from "../../server/payments/index.js";
-import { countRecentInboundRequests, createOrder, insertApiLog } from "../../server/db.js";
+import { countRecentInboundRequests, createOrder, insertApiLog, isDbNotReadyError } from "../../server/db.js";
 
 export async function onRequestPost(context) {
   const { config, requestId, ipHash, logMeta } = context.data;
@@ -98,6 +98,8 @@ export async function onRequestPost(context) {
       });
       break;
     } catch (err) {
+      // Not a ref collision: the tables are missing. Let the middleware explain.
+      if (isDbNotReadyError(err)) throw err;
       if (attempt === 4) {
         throw new ApiError(500, "INTERNAL", "Could not create order");
       }

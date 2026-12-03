@@ -7,7 +7,7 @@
 import { loadConfig } from "../../server/env.js";
 import { ApiError, errorResponse, generateRequestId } from "../../server/http.js";
 import { sha256Hex } from "../../server/crypto.js";
-import { insertApiLog } from "../../server/db.js";
+import { insertApiLog, isDbNotReadyError, MIGRATE_HINT } from "../../server/db.js";
 
 function extractClientIp(request) {
   return (
@@ -87,8 +87,13 @@ export async function onRequest(context) {
         reason: err.reason,
         requestId
       });
+    } else if (isDbNotReadyError(err)) {
+      errorCode = "DB_NOT_READY";
+      console.error(`[vinlarn] ${route}: D1 tables missing. Run: ${MIGRATE_HINT}`);
+      response = errorResponse(503, "DB_NOT_READY", "Database is not initialised", { requestId });
     } else {
       errorCode = "INTERNAL";
+      console.error(`[vinlarn] ${method} ${route} failed (${requestId}):`, err?.stack || err);
       response = errorResponse(500, "INTERNAL", "Internal server error", { requestId });
     }
   }

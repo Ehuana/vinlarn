@@ -142,3 +142,29 @@ test("fail-closed config rejects production + mock or missing secrets", () => {
     /CONFIG_ERROR|required/
   );
 });
+
+test("preview still works when D1 tables are missing (migrations not applied)", async () => {
+  const config = loadConfig({ NHTSA_BASE_URL: "http://127.0.0.1:1" });
+  const missingTables = {
+    prepare() {
+      const fail = async () => {
+        throw new Error("D1_ERROR: no such table: vin_reports: SQLITE_ERROR");
+      };
+      return { bind: () => ({ first: fail, run: fail, all: fail }) };
+    }
+  };
+  const res = await getOrBuildPreview("JTDKN3DU4L1234567", { config, db: missingTables });
+  assert.equal(res.data.availability.hasRecords, true);
+  assert.equal(res.cacheHit, false);
+});
+
+test("outside production, mock is the last resort when the broker is unconfigured", async () => {
+  const { checkAvailabilityWithFailover } = await import("../server/providers/index.js");
+  const dev = loadConfig({ VIN_PROVIDER_PRIMARY: "nmvtis_vinaudit" });
+  const res = await checkAvailabilityWithFailover("JTDKN3DU4L1234567", dev, null);
+  assert.equal(res.providerId, "mock");
+
+  // Production never falls back to demo data (env.js also refuses mock there).
+  const prodLike = { ...dev, appEnv: "production" };
+  await assert.rejects(() => checkAvailabilityWithFailover("JTDKN3DU4L1234567", prodLike, null));
+});

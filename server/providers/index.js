@@ -28,6 +28,12 @@ function getOrderedProviders(config, registry = defaultRegistry) {
   const ids = [config.vinProviderPrimary, config.vinProviderFallback]
     .map((s) => String(s || "").trim())
     .filter(Boolean);
+  // Outside production, the mock provider is always the last resort, so local
+  // dev works with no broker configured or keys missing. Production never
+  // gets this: env.js refuses to start with a mock provider there.
+  if (config.appEnv !== "production" && !ids.some((id) => id.startsWith("mock")) && registry.mock) {
+    ids.push("mock");
+  }
   const unique = [...new Set(ids)];
   return unique.map((id) => ({ id, adapter: getProvider(id, registry) }));
 }

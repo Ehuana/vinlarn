@@ -44,6 +44,8 @@ const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) ||
 export function haptic(kind = "tap") {
   if (reducedMotion()) return;
   try {
+    // Browsers block vibration until the user has tapped the page; skip quietly.
+    if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
     if (typeof navigator.vibrate === "function") {
       navigator.vibrate(PATTERNS[kind] ?? PATTERNS.tap);
     } else if (isIOS) {
