@@ -5,7 +5,7 @@
    ═══════════════════════════════════════════ */
 
 import { initI18n, t, getLang } from "./i18n.js";
-import { normalizeVin, validateVin } from "./vin-utils.js";
+import { normalizeVin, validateVin, decodeWmi, decodeYear } from "./vin-utils.js";
 import { EXAMPLE_VINS } from "./examples.js";
 import {
   ApiError,
@@ -17,6 +17,8 @@ import {
   devConfirm
 } from "./api.js";
 import { renderQrSvg } from "./qr.js";
+import { icon, SEVERITY_ICON, FLAG_ICON } from "./icons.js";
+import { haptic, toast, transition, copyText, readClipboard, replayClass, downloadSvgAsPng } from "./ui.js";
 
 /* ── constants ──────────────────────────── */
 
@@ -26,6 +28,9 @@ const LS_PENDING = "vinlarn.pending";
 const MAX_RECENT = 5;
 const MAX_UNLOCKED = 20;
 const POLL_INTERVAL_MS = 3000;
+const SKELETON_DELAY_MS = 350;
+const LOW_TIME_S = 120;
+const VIN_GROUPS = [["wmi", 0, 3], ["vds", 3, 8], ["check", 8, 9], ["vis", 9, 17]];
 
 const state = {
   step: 1,
@@ -43,7 +48,9 @@ const state = {
   pollTimer: null,
   pollInFlight: false,
   vinLoading: false,
-  vinErrorKey: null
+  vinErrorKey: null,
+  lastOrderStatus: null,
+  prevVinLen: 0
 };
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -52,12 +59,16 @@ const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 const esc = (v) =>
   String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
+const tf = (key, vars = {}) => t(key).replace(/\{(\w+)\}/g, (_, k) => (k in vars ? String(vars[k]) : `{${k}}`));
+
 const usdFromCents = (cents) =>
   "$" + (Number(cents) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const usd = (n) =>
   "$" + Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const num = (n) => Number(n).toLocaleString("en-US");
 const khr = (n) => num(n) + " ៛";
+const has = (v) => v !== null && v !== undefined && v !== "";
+const compact = (n) => (n >= 1000 ? Math.round(n / 1000) + "k" : String(n));
 
 /* ── storage & migration ────────────────── */
 
@@ -168,10 +179,29 @@ function vehicleName(vehicle) {
 }
 
 function specCell(labelKey, value) {
-  return `<div class="veh-cell">
-    <div class="veh-cell-k">${esc(t(labelKey))}</div>
-    <div class="veh-cell-v">${esc(value !== null && value !== undefined && value !== "" ? value : "—")}</div>
+  return `<div class="spec">
+    <div class="spec-k">${esc(t(labelKey))}</div>
+    <div class="spec-v">${esc(has(value) ? value : "—")}</div>
   </div>`;
+}
+
+function copyBtn(value, labelKey = "action.copy") {
+  const label = t(labelKey);
+  return `<button type="button" class="icon-btn" data-copy="${esc(value)}" aria-label="${esc(label)}" title="${esc(label)}">${icon("copy", "ico-sm")}</button>`;
+}
+
+function setBtn(btn, { label, loading = false, disabled = false } = {}) {
+  if (!btn) return;
+  btn.disabled = disabled || loading;
+  btn.classList.toggle("is-loading", loading);
+  btn.setAttribute("aria-busy", loading ? "true" : "false");
+  if (label !== undefined) {
+    const el = $(".btn-label", btn);
+    if (el) {
+      el.textContent = label;
+      el.removeAttribute("data-i18n");
+    } else btn.textContent = label;
+  }
 }
 
 function mapApiErrorToKey(err) {
@@ -209,29 +239,98 @@ function formatDateTime(iso, lang) {
 
 const PANELS = { search: 1, preview: 2, checkout: 3, report: 4 };
 
+/** Switches panel. State changes are synchronous; the DOM swap is animated. */
 function goTo(step) {
+  const from = state.step;
   state.step = step;
-  Object.entries(PANELS).forEach(([name, n]) => {
-    const panel = $(`#panel-${name}`);
-    if (panel) panel.hidden = n !== step;
-  });
-
-  $$(".progress-seg").forEach((seg, i) => {
-    const n = i + 1;
-    seg.classList.toggle("is-done", n < step);
-    seg.classList.toggle("is-active", n === step);
-  });
-
-  $("#progress").setAttribute("aria-valuenow", String(step));
-  window.scrollTo(0, 0);
 
   if (step !== 3) {
     stopPayTimer();
     stopPolling();
   }
+
+  return transition(() => {
+    Object.entries(PANELS).forEach(([name, n]) => {
+      const panel = $(`#panel-${name}`);
+      if (panel) panel.hidden = n !== step;
+    });
+
+    $$("#progress .step").forEach((el, i) => {
+      const n = i + 1;
+      el.classList.toggle("is-done", n < step);
+      el.classList.toggle("is-active", n === step);
+      if (n === step) el.setAttribute("aria-current", "step");
+      else el.removeAttribute("aria-current");
+    });
+
+    if (from !== step) window.scrollTo(0, 0);
+  });
 }
 
 /* ── search screen ──────────────────────── */
+
+function buildPlate() {
+  VIN_GROUPS.forEach(([g, a, b]) => {
+    const cells = $(`.vin-group[data-g="${g}"] .vin-cells`);
+    cells.innerHTML = Array.from({ length: b - a }, (_, i) => `<span class="vin-cell" data-i="${a + i}"></span>`).join("");
+  });
+}
+
+function updateVinUi() {
+  const vin = normalizeVin($("#vin-input").value);
+  const len = vin.length;
+  const cells = $$(".vin-cell");
+
+  cells.forEach((cell, i) => {
+    const ch = vin[i] || "";
+    if (cell.textContent !== ch) {
+      cell.textContent = ch;
+      cell.classList.toggle("is-filled", !!ch);
+      if (ch && i === len - 1 && len > state.prevVinLen) replayClass(cell, "is-pop");
+    }
+  });
+
+  const plate = $("#vin-plate");
+  const field = $("#vin-field");
+  const hint = $("#vin-hint");
+  const count = $("#vin-count");
+  const result = len === 17 ? validateVin(vin) : null;
+
+  plate.classList.toggle("is-ok", !!result?.ok);
+  plate.classList.toggle("is-bad", !!result && !result.ok);
+  field.classList.toggle("is-valid", !!result?.ok);
+  if (!state.vinErrorKey) field.classList.toggle("is-invalid", !!result && !result.ok);
+
+  count.textContent = `${len}/17`;
+  count.classList.toggle("is-ok", !!result?.ok);
+
+  // Live decode from the VIN itself: maker from WMI, year from position 10.
+  const wmi = len >= 3 ? decodeWmi(vin) : null;
+  const year = len >= 10 ? decodeYear(vin) : null;
+  const decoded = [year, wmi?.make, wmi?.country].filter(Boolean).join(" · ");
+
+  hint.className = "vin-hint";
+  if (result && result.ok) {
+    hint.classList.add("is-ok");
+    hint.innerHTML = icon("check", "ico-sm") + `<span>${esc(decoded || t("vin.checkOk"))}</span>`;
+  } else if (result && result.reason === "checkdigit") {
+    hint.classList.add("is-bad");
+    hint.innerHTML = icon("alert", "ico-sm") + `<span>${esc(t("vin.checkBad"))}</span>`;
+  } else if (decoded) {
+    hint.innerHTML = `<span>${esc(decoded)}</span>`;
+  } else {
+    hint.innerHTML = `<span>${esc(t("search.hint"))}</span>`;
+  }
+
+  $("#vin-clear").hidden = len === 0;
+  $("#vin-paste").hidden = len > 0;
+
+  if (len === 17 && state.prevVinLen < 17) haptic(result?.ok ? "success" : "warn");
+  state.prevVinLen = len;
+}
+
+// Kept for callers that predate the anatomy strip.
+const updateVinCount = updateVinUi;
 
 function renderExamples() {
   const block = $("#examples-block");
@@ -241,13 +340,14 @@ function renderExamples() {
   }
   block.hidden = false;
   const lang = getLang();
-  const wrap = $("#example-chips");
-  wrap.innerHTML = EXAMPLE_VINS.map(
-    (ex) => `<button class="chip" type="button" data-vin="${esc(ex.vin)}">
-      <span class="chip-vin">${esc(ex.vin)}</span>
-      <span class="chip-name">${esc(ex.label[lang] ?? ex.label.en)}</span>
-    </button>`
-  ).join("");
+  $("#example-chips").innerHTML = EXAMPLE_VINS.map((ex) => {
+    const [name, tag] = String(ex.label[lang] ?? ex.label.en).split(" · ");
+    return `<button class="chip" type="button" data-vin="${esc(ex.vin)}">
+      <span class="chip-top"><span class="chip-vin">${esc(ex.vin)}</span><span class="dot is-${esc(ex.tone || "unknown")}" aria-hidden="true"></span></span>
+      <span class="chip-name">${esc(name)}</span>
+      ${tag ? `<span class="pill pill-${esc(ex.tone || "neutral")}">${esc(tag)}</span>` : ""}
+    </button>`;
+  }).join("");
 }
 
 function renderRecent() {
@@ -262,17 +362,19 @@ function renderRecent() {
 
   card.hidden = false;
   list.innerHTML = recent
-    .map(
-      (r) => `<li>
+    .map((r) => {
+      const unlocked = !!findUnlocked(r.vin);
+      return `<li>
         <button class="recent-item" type="button" data-vin="${esc(r.vin)}">
           <span class="recent-main">
+            <span class="recent-name">${esc(r.name || r.vin)}</span>
             <span class="recent-vin">${esc(r.vin)}</span>
-            <span class="recent-name">${esc(r.name || "")}</span>
           </span>
-          <span class="recent-arrow">${findUnlocked(r.vin) ? "→" : "›"}</span>
+          ${unlocked ? `<span class="pill pill-pass">${icon("unlock", "ico-sm")}${esc(t("recent.unlocked"))}</span>` : ""}
+          ${icon("chevron", "ico-sm")}
         </button>
-      </li>`
-    )
+      </li>`;
+    })
     .join("");
 }
 
@@ -280,32 +382,49 @@ function setVinErrorKey(key) {
   state.vinErrorKey = key || null;
   const msg = $("#vin-msg");
   const input = $("#vin-input");
+  const field = $("#vin-field");
   if (!key) {
-    msg.textContent = "";
+    msg.innerHTML = "";
     input.setAttribute("aria-invalid", "false");
+    field.classList.remove("is-invalid");
     return;
   }
-  msg.textContent = t(key);
+  msg.innerHTML = icon("alert", "ico-sm") + `<span>${esc(t(key))}</span>`;
   input.setAttribute("aria-invalid", "true");
+  field.classList.add("is-invalid");
+  replayClass(field, "shake");
+  haptic("error");
 }
 
 function setSubmitLoading(loading) {
   state.vinLoading = loading;
-  const btn = $("#vin-submit");
-  btn.disabled = loading;
-  btn.classList.toggle("is-loading", loading);
-  btn.textContent = t(loading ? "search.checking" : "search.button");
-}
-
-function updateVinCount() {
-  const el = $("#vin-count");
-  const len = normalizeVin($("#vin-input").value).length;
-  el.textContent = `${len}/17`;
-  el.classList.toggle("is-ok", len === 17);
-  el.classList.toggle("is-bad", len > 0 && len !== 17);
+  setBtn($("#vin-submit"), { label: t(loading ? "search.checking" : "search.button"), loading });
 }
 
 /* ── preview screen ─────────────────────── */
+
+function renderPreviewSkeleton() {
+  $("#preview-vehicle").innerHTML = `<div class="veh" aria-busy="true">
+    <span class="skel skel-title"></span>
+    <span class="skel skel-line" style="width:45%"></span>
+    <div class="spec-grid">${'<span class="skel skel-spec"></span>'.repeat(6)}</div>
+  </div>`;
+  $("#preview-count").textContent = "–";
+  $("#preview-locked").innerHTML = Array.from({ length: 4 }, () =>
+    `<li><div class="locked-item"><span class="skel" style="width:28px;height:28px;border-radius:8px"></span><span class="skel skel-line" style="width:60%"></span></div></li>`
+  ).join("");
+  renderPreviewStatic(state.config.price);
+}
+
+function renderPreviewStatic(price) {
+  $("#preview-locked-hint").innerHTML = icon("lock", "ico-sm") + `<span>${esc(t("preview.lockedHint"))}</span>`;
+  $("#preview-includes").innerHTML = [1, 2, 3, 4, 5]
+    .map((i) => `<li>${icon("check", "ico-sm")}<span>${esc(t(`preview.include.${i}`))}</span></li>`)
+    .join("");
+  $("#preview-fineprint").innerHTML = icon("bank", "ico-sm") + `<span>${esc(t("preview.paymentNote"))}</span>`;
+  $("#price-usd").textContent = usdFromCents(price.usdCents);
+  $("#price-khr").textContent = price.khr ? "≈ " + khr(price.khr) : "";
+}
 
 function renderPreview() {
   const p = state.preview;
@@ -317,19 +436,19 @@ function renderPreview() {
 
   $("#preview-vehicle").innerHTML = `<div class="veh">
     <div class="veh-top">
-      <div class="veh-title">
+      <div>
         <span class="veh-name">${esc(vehicleName(vv) || p.vin)}</span>
-        <span class="veh-vin">${esc(p.vin)}</span>
+        <span class="veh-vin-row"><span class="veh-vin">${esc(p.vin)}</span>${copyBtn(p.vin, "report.copyVin")}</span>
       </div>
-      <span class="pill pill-neutral">${esc(sections.length)} ${esc(t("preview.findings"))}</span>
+      <span class="pill pill-accent">${esc(sections.length)} ${esc(t("preview.findings"))}</span>
     </div>
-    <div class="veh-grid">
+    <div class="spec-grid">
       ${specCell("spec.year", vv.year)}
       ${specCell("spec.body", vv.body)}
       ${specCell("spec.engine", vv.engine)}
       ${specCell("spec.drive", vv.drive)}
       ${specCell("spec.origin", vv.origin)}
-      ${specCell("spec.mileage", vv.mileage !== null && vv.mileage !== undefined ? num(vv.mileage) + " " + t("odo.miles") : "—")}
+      ${specCell("spec.mileage", has(vv.mileage) ? num(vv.mileage) + " " + t("odo.miles") : "—")}
     </div>
   </div>`;
 
@@ -339,22 +458,14 @@ function renderPreview() {
     .map(
       (secKey) => `<li>
         <div class="locked-item">
-          <span class="lock-icon" aria-hidden="true">▮</span>
-          <span class="locked-text">
-            <span class="locked-name">${esc(t(`flag.${secKey}`))}</span>
-            <span class="locked-sub">${esc(t("preview.lockedHint"))}</span>
-          </span>
+          <span class="lock-icon" aria-hidden="true">${icon(FLAG_ICON[secKey] || "lock", "ico-sm")}</span>
+          <span class="locked-name">${esc(t(`flag.${secKey}`))}</span>
         </div>
       </li>`
     )
     .join("");
 
-  $("#preview-includes").innerHTML = [1, 2, 3, 4, 5]
-    .map((i) => `<li>${esc(t(`preview.include.${i}`))}</li>`)
-    .join("");
-
-  $("#price-usd").textContent = usdFromCents(price.usdCents);
-  $("#price-khr").textContent = price.khr ? khr(price.khr) : "";
+  renderPreviewStatic(price);
 }
 
 async function openPreview(vin, previewData = null) {
@@ -363,11 +474,13 @@ async function openPreview(vin, previewData = null) {
   // If this VIN is already unlocked in localStorage, fetch the report from server
   const unlocked = findUnlocked(vin);
   if (unlocked) {
+    setSubmitLoading(true);
     try {
       const rep = await getReport(unlocked.orderId, unlocked.token);
       state.report = rep;
       renderReport();
       goTo(4);
+      verdictHaptic(rep.verdict);
       return;
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 404)) {
@@ -377,19 +490,28 @@ async function openPreview(vin, previewData = null) {
         goTo(1);
         return;
       }
+    } finally {
+      setSubmitLoading(false);
     }
   }
 
   let data = previewData;
   if (!data) {
     setSubmitLoading(true);
+    // Only show the skeleton if the lookup is not near-instant, to avoid a flash.
+    const skel = setTimeout(() => {
+      renderPreviewSkeleton();
+      goTo(2);
+    }, SKELETON_DELAY_MS);
     try {
       data = await getPreview(vin);
     } catch (err) {
+      clearTimeout(skel);
       setVinErrorKey(mapApiErrorToKey(err));
       goTo(1);
       return;
     } finally {
+      clearTimeout(skel);
       setSubmitLoading(false);
     }
   }
@@ -404,7 +526,8 @@ async function openPreview(vin, previewData = null) {
   addRecent(vin, data.vehicle);
   renderRecent();
   renderPreview();
-  goTo(2);
+  if (state.step !== 2) goTo(2);
+  else replayClass($("#panel-preview"), "is-entering");
 }
 
 /* ── checkout screen ────────────────────── */
@@ -426,12 +549,23 @@ function stopPolling() {
 
 function startPayTimer(expiresAt) {
   stopPayTimer();
+  const total = Math.max(60, Number(state.config.orderTtlSeconds) || 600);
+  let warned = false;
   const tick = () => {
     const left = Math.max(0, Math.round((expiresAt - Date.now()) / 1000));
     const mm = String(Math.floor(left / 60)).padStart(2, "0");
     const ss = String(left % 60).padStart(2, "0");
     const el = $("#pay-timer");
     if (el) el.textContent = `${mm}:${ss}`;
+    const fill = $("#timebar-fill");
+    if (fill) fill.style.transform = `scaleX(${Math.min(1, left / total)})`;
+    const low = left > 0 && left <= LOW_TIME_S;
+    $("#timebar")?.classList.toggle("is-low", low);
+    if (low && !warned && state.step === 3) {
+      warned = true;
+      if (left < LOW_TIME_S - 1) return; // resumed late: no buzz
+      haptic("warn");
+    }
     if (left <= 0) {
       stopPayTimer();
       if (state.order && state.order.status === "PENDING") {
@@ -444,61 +578,80 @@ function startPayTimer(expiresAt) {
   state.payTimer = setInterval(tick, 1000);
 }
 
+function setPayStatus(kind, text) {
+  const el = $("#pay-status");
+  el.className = "pay-status" + (kind ? ` is-${kind}` : "");
+  el.hidden = false;
+  $("#pay-status-text").textContent = text;
+}
+
 function renderCheckoutState() {
   const o = state.order;
   if (!o) return;
 
-  const statusEl = $("#pay-status");
   const scanEl = $("#pay-scan");
   const btn = $("#pay-done");
-  const demoNote = $("#checkout-demo-note");
+  const frame = $("#qr-frame");
+  const done = $("#qr-done");
+  const timebar = $("#timebar");
+  const saveBtn = $("#save-qr");
+  const saveHint = $("#save-hint");
 
-  demoNote.hidden = o.paymentMode !== "mock";
+  $("#checkout-demo-note").hidden = o.paymentMode !== "mock";
 
-  statusEl.className = "pay-status";
-  statusEl.hidden = false;
+  const pending = o.status === "PENDING";
+  const paid = o.status === "PAID" || o.status === "FULFILLING" || o.status === "FULFILLED";
+  scanEl.hidden = !pending;
+  timebar.hidden = !pending;
+  saveBtn.hidden = !pending;
+  saveHint.hidden = !pending;
+  frame.classList.toggle("is-dim", !pending);
+  done.hidden = !paid;
+  if (paid && !done.innerHTML) done.innerHTML = icon("check");
+  if (!paid) done.innerHTML = "";
 
-  if (o.status === "PENDING") {
-    scanEl.hidden = false;
-    statusEl.textContent = t("checkout.waiting");
-    btn.disabled = false;
-    btn.classList.remove("is-loading");
+  if (pending) {
+    setPayStatus("", t("checkout.waiting"));
     const canSimulate = state.config.demoMode && o.paymentMode === "mock";
-    btn.textContent = t(canSimulate ? "checkout.simulate" : "checkout.checkStatus");
+    setBtn(btn, { label: t(canSimulate ? "checkout.simulate" : "checkout.checkStatus") });
   } else if (o.status === "PAID" || o.status === "FULFILLING") {
-    scanEl.hidden = true;
-    statusEl.textContent = t(o.status === "PAID" ? "checkout.received" : "checkout.preparing");
-    btn.disabled = true;
-    btn.classList.add("is-loading");
-    btn.textContent = t("checkout.preparing");
+    setPayStatus("ok", t(o.status === "PAID" ? "checkout.received" : "checkout.preparing"));
+    setBtn(btn, { label: t("checkout.preparing"), loading: true });
   } else if (o.status === "EXPIRED") {
-    scanEl.hidden = true;
-    statusEl.classList.add("is-warn");
-    statusEl.textContent = t("checkout.expired");
-    btn.disabled = false;
-    btn.classList.remove("is-loading");
-    btn.textContent = t("checkout.newQr");
+    setPayStatus("warn", t("checkout.expired"));
+    setBtn(btn, { label: t("checkout.newQr") });
   } else if (o.status === "FULFILLED") {
     // Report is ready but loading it failed (e.g. network): let the user retry.
-    scanEl.hidden = true;
-    btn.disabled = false;
-    btn.classList.remove("is-loading");
-    btn.textContent = t("checkout.checkStatus");
+    setPayStatus("ok", t("toast.reportReady"));
+    setBtn(btn, { label: t("checkout.checkStatus") });
   } else if (o.status === "FAILED") {
-    scanEl.hidden = true;
-    statusEl.classList.add("is-fail");
-    statusEl.textContent = `${t("checkout.failed")} ${o.ref}`;
-    btn.disabled = true;
-    btn.classList.remove("is-loading");
-    btn.textContent = t("checkout.checkStatus");
+    setPayStatus("fail", `${t("checkout.failed")} ${o.ref}`);
+    setBtn(btn, { label: t("checkout.checkStatus"), disabled: true });
+  }
+
+  // Feedback only on transitions, not on every poll.
+  if (state.lastOrderStatus !== o.status) {
+    const prev = state.lastOrderStatus;
+    state.lastOrderStatus = o.status;
+    if (prev === "PENDING" && paid) {
+      haptic("success");
+      toast(t("toast.paid"), { kind: "ok" });
+    } else if (prev && o.status === "EXPIRED") {
+      haptic("warn");
+    } else if (prev && o.status === "FAILED") {
+      haptic("error");
+    }
   }
 }
 
 function renderCheckoutView(order) {
   $("#pay-usd").textContent = usdFromCents(order.amount.usdCents);
-  $("#pay-khr").textContent = order.amount.khr ? khr(order.amount.khr) : "";
+  $("#pay-khr").textContent = order.amount.khr ? "≈ " + khr(order.amount.khr) : "";
   $("#pay-ref").textContent = order.ref;
+  $("#copy-ref").dataset.copy = order.ref;
+  $("#pay-mode-pill").textContent = order.paymentMode === "mock" ? "DEMO" : "KHQR";
   $("#qr-code").innerHTML = renderQrSvg(order.khqr.payload, { quietZone: 4 });
+  state.lastOrderStatus = null;
   renderCheckoutState();
 }
 
@@ -524,6 +677,8 @@ async function pollOrderStatusOnce() {
       renderRecent();
       renderReport();
       goTo(4);
+      toast(t("toast.reportReady"), { kind: "ok" });
+      verdictHaptic(rep.verdict);
       return;
     }
 
@@ -542,12 +697,7 @@ async function pollOrderStatusOnce() {
     }
   } catch (err) {
     // Keep polling on transient network hiccups, surface message in status bar
-    if (state.step === 3) {
-      const statusEl = $("#pay-status");
-      statusEl.hidden = false;
-      statusEl.className = "pay-status is-warn";
-      statusEl.textContent = t(mapApiErrorToKey(err));
-    }
+    if (state.step === 3) setPayStatus("warn", t(mapApiErrorToKey(err)));
   } finally {
     state.pollInFlight = false;
   }
@@ -562,8 +712,7 @@ async function openCheckout() {
   const goBtn = $("#go-checkout");
   if (!state.vin) return;
 
-  goBtn.disabled = true;
-  goBtn.classList.add("is-loading");
+  setBtn(goBtn, { loading: true });
 
   try {
     const created = await createCheckout(state.vin, getLang());
@@ -588,8 +737,7 @@ async function openCheckout() {
     setVinErrorKey(mapApiErrorToKey(err));
     goTo(1);
   } finally {
-    goBtn.disabled = false;
-    goBtn.classList.remove("is-loading");
+    setBtn(goBtn, { loading: false });
   }
 }
 
@@ -606,19 +754,38 @@ async function resumePendingOrder(pending) {
   await pollOrderStatusOnce();
 }
 
+async function saveQrImage() {
+  const o = state.order;
+  if (!o?.khqr?.payload) return;
+  const svg = renderQrSvg(o.khqr.payload, { quietZone: 4 });
+  const ok = await downloadSvgAsPng(svg, `VinLarn-${o.ref || "KHQR"}.png`);
+  if (ok) {
+    haptic("success");
+    toast(t("toast.qrSaved"), { kind: "ok" });
+  } else {
+    haptic("error");
+    toast(t("err.generic"), { kind: "error" });
+  }
+}
+
 /* ── report screen ──────────────────────── */
+
+function verdictHaptic(verdict) {
+  haptic({ pass: "success", fail: "error", warn: "warn" }[verdict] || "tap");
+}
 
 function renderFlags(v, lang) {
   return v.flags
     .map(
       (f) => `<li>
         <div class="flag-item">
-          <span class="flag-dot is-${esc(f.severity)}" aria-hidden="true"></span>
+          <span class="flag-icon is-${esc(f.severity)}" aria-hidden="true">${icon(SEVERITY_ICON[f.severity] || "help")}</span>
           <span class="flag-body">
-            <span class="flag-title">
-              <span>${esc(f.note[lang] ?? f.note.en)}</span>
-              <span class="flag-val is-${esc(f.severity)}">${esc(f.usValue)}</span>
+            <span class="flag-head">
+              <span class="flag-name">${esc(t(`flag.${f.key}`))}</span>
+              ${has(f.usValue) ? `<span class="pill pill-${esc(f.severity)}">${esc(f.usValue)}</span>` : ""}
             </span>
+            <span class="flag-note">${esc(f.note?.[lang] ?? f.note?.en ?? "")}</span>
           </span>
         </div>
       </li>`
@@ -626,37 +793,93 @@ function renderFlags(v, lang) {
     .join("");
 }
 
-function renderTitleTable(v) {
-  const records = v.title?.records || [];
+function brandTone(brand) {
+  if (!has(brand)) return "pass";
+  const b = String(brand).toLowerCase();
+  if (b === "clean" || b === "none") return "pass";
+  if (/salvage|flood|junk|total|dismantl|non-?repairable|odometer|not actual/.test(b)) return "fail";
+  return "warn";
+}
+
+function renderTitleTimeline(v) {
+  const records = (v.title?.records || []).slice().sort((a, b) => String(b.date).localeCompare(String(a.date)));
   if (!records.length) {
-    return `<p class="locked-hint">${esc(t("flag.clear"))}</p>`;
+    return `<p class="flag-note">${esc(t("flag.clear"))}</p>`;
   }
-  return `<div class="dt-wrap">
-    <table class="dt">
-      <thead>
-        <tr>
-          <th>${esc(t("table.date"))}</th>
-          <th>${esc(t("table.state"))}</th>
-          <th>${esc(t("table.event"))}</th>
-          <th>${esc(t("table.brand"))}</th>
-          <th>${esc(t("table.odometer"))}</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${records
-          .map(
-            (r) => `<tr>
-              <td class="mono">${esc(r.date)}</td>
-              <td>${esc(r.state ?? "—")}</td>
-              <td>${esc(r.event)}</td>
-              <td>${esc(r.brand ?? "—")}</td>
-              <td class="mono">${esc(r.odometer !== null && r.odometer !== undefined ? num(r.odometer) : "—")}</td>
-            </tr>`
-          )
-          .join("")}
-      </tbody>
-    </table>
-  </div>`;
+  return `<ol class="timeline">
+    ${records
+      .map((r) => {
+        const tone = brandTone(r.brand);
+        const meta = [r.state, has(r.odometer) ? `${num(r.odometer)} ${t("odo.miles")}` : null].filter(Boolean).join(" · ");
+        return `<li class="tl-item">
+          <span class="tl-dot is-${tone}" aria-hidden="true"></span>
+          <div>
+            <div class="tl-top">
+              <span class="tl-date">${esc(r.date)}</span>
+              ${has(r.brand) ? `<span class="pill pill-${tone}">${esc(r.brand)}</span>` : ""}
+            </div>
+            <p class="tl-event">${esc(r.event)}</p>
+            ${meta ? `<p class="tl-meta">${esc(meta)}</p>` : ""}
+          </div>
+        </li>`;
+      })
+      .join("")}
+  </ol>`;
+}
+
+function odometerChart(readings) {
+  const W = 400;
+  const H = 170;
+  const pad = { l: 34, r: 12, t: 18, b: 24 };
+  const pts = readings
+    .map((o) => ({ ...o, ts: new Date(o.date).getTime() }))
+    .filter((o) => Number.isFinite(o.ts))
+    .sort((a, b) => a.ts - b.ts);
+  if (!pts.length) return "";
+
+  const maxMi = Math.max(...pts.map((p) => p.miles), 1);
+  const yMax = Math.ceil((maxMi * 1.1) / 10000) * 10000 || 10000;
+  const t0 = pts[0].ts;
+  const t1 = pts[pts.length - 1].ts;
+  const span = Math.max(1, t1 - t0);
+  const x = (ts) => (pts.length === 1 ? (pad.l + W - pad.r) / 2 : pad.l + ((ts - t0) / span) * (W - pad.l - pad.r));
+  const y = (mi) => pad.t + (1 - mi / yMax) * (H - pad.t - pad.b);
+
+  const grid = [0, 0.5, 1]
+    .map((f) => {
+      const gy = y(yMax * f);
+      return `<line class="odo-grid" x1="${pad.l}" x2="${W - pad.r}" y1="${gy}" y2="${gy}"/>
+        <text x="${pad.l - 6}" y="${gy + 4}" text-anchor="end">${compact(yMax * f)}</text>`;
+    })
+    .join("");
+
+  const segs = pts
+    .slice(1)
+    .map((p, i) => {
+      const a = pts[i];
+      const cls = p.suspect ? "odo-line is-bad" : "odo-line";
+      return `<line class="${cls}" x1="${x(a.ts)}" y1="${y(a.miles)}" x2="${x(p.ts)}" y2="${y(p.miles)}"${p.suspect ? ' style="stroke:var(--fail);stroke-dasharray:4 4"' : ""}/>`;
+    })
+    .join("");
+
+  const dots = pts
+    .map((p) => {
+      const cx = x(p.ts);
+      const cy = y(p.miles);
+      return p.suspect
+        ? `<circle class="odo-ring" cx="${cx}" cy="${cy}" r="9"/><circle class="odo-pt is-bad" cx="${cx}" cy="${cy}" r="4"/>
+           <text class="is-bad" x="${Math.min(W - pad.r, Math.max(pad.l, cx))}" y="${cy - 14}" text-anchor="middle">${esc(num(p.miles))}</text>`
+        : `<circle class="odo-pt" cx="${cx}" cy="${cy}" r="3.5"/>`;
+    })
+    .join("");
+
+  const y0 = new Date(t0).getFullYear();
+  const y1 = new Date(t1).getFullYear();
+  const xLabels = `<text x="${pad.l}" y="${H - 6}" text-anchor="start">${y0}</text>${
+    y1 !== y0 ? `<text x="${W - pad.r}" y="${H - 6}" text-anchor="end">${y1}</text>` : ""
+  }`;
+
+  return `<div class="odo-chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t("report.section.odometer"))}">${grid}${segs}${dots}${xLabels}</svg></div>`;
 }
 
 function renderOdometer(v) {
@@ -664,34 +887,33 @@ function renderOdometer(v) {
   if (!readings.length) {
     return `<p class="flag-note">${esc(t("flag.clear"))}</p>`;
   }
-  const max = Math.max(...readings.map((o) => o.miles), 1);
-  return `<div class="odo">
-    ${readings
-      .map((o) => {
-        const pct = Math.max(2, Math.round((o.miles / max) * 100));
-        return `<div class="odo-row ${o.suspect ? "is-bad" : ""}">
-          <span class="odo-date mono">${esc(o.date)}</span>
-          <span class="odo-bar"><span class="odo-fill ${o.suspect ? "is-bad" : ""}" style="width:${pct}%"></span></span>
-          <span class="odo-mi"><span class="mono">${esc(num(o.miles))}</span> <span class="odo-unit">${esc(t("odo.miles"))}</span></span>
-        </div>`;
-      })
-      .join("")}
-  </div>`;
+  const rows = readings
+    .slice()
+    .sort((a, b) => String(b.date).localeCompare(String(a.date)))
+    .map(
+      (o) => `<div class="odo-row ${o.suspect ? "is-bad" : ""}">
+        <span class="odo-date mono">${esc(o.date)}</span>
+        <span class="odo-src">${o.suspect ? `<span class="pill pill-fail">${esc(t("report.odo.suspect"))}</span>` : esc(o.source || "")}</span>
+        <span class="odo-mi">${esc(num(o.miles))}</span>
+      </div>`
+    )
+    .join("");
+  return `${odometerChart(readings)}<div class="odo-list">${rows}</div>`;
 }
 
 function renderAuctionSection(v) {
   if (!v.auction) return "";
-  return `<div class="rep-section">
-    <p class="rep-section-title">${esc(t("report.section.auction"))}</p>
+  return `<section class="rep-section">
+    <p class="section-label">${esc(t("report.section.auction"))}</p>
     <div class="card">
-      <div class="veh-grid">
+      <div class="spec-grid">
         ${specCell("auction.condition", v.auction.condition)}
-        ${specCell("auction.lastSale", v.auction.lastSalePrice !== null && v.auction.lastSalePrice !== undefined ? usd(v.auction.lastSalePrice) : "—")}
-        ${specCell("auction.photos", v.auction.photoCount !== null && v.auction.photoCount !== undefined ? String(v.auction.photoCount) : "—")}
+        ${specCell("auction.lastSale", has(v.auction.lastSalePrice) ? usd(v.auction.lastSalePrice) : "—")}
+        ${specCell("auction.photos", has(v.auction.photoCount) ? String(v.auction.photoCount) : "—")}
         ${specCell("auction.saleDate", v.auction.lastSaleDate)}
       </div>
     </div>
-  </div>`;
+  </section>`;
 }
 
 function renderReport() {
@@ -700,40 +922,74 @@ function renderReport() {
 
   const lang = getLang();
   const vv = v.vehicle || {};
-  const verdictKey =
-    {
-      pass: "report.verdict.pass",
-      fail: "report.verdict.fail",
-      warn: "report.verdict.warn",
-      unknown: "report.verdict.unknown"
-    }[v.verdict] || "report.verdict.unknown";
-  const icon = { pass: "✓", fail: "!", warn: "!", unknown: "?" }[v.verdict] || "?";
+  const verdict = ["pass", "fail", "warn", "unknown"].includes(v.verdict) ? v.verdict : "unknown";
+  const verdictIcon = { pass: "shield", fail: "shieldX", warn: "alert", unknown: "help" }[verdict];
   const ref = v.meta?.orderRef || "—";
   const generated = formatDateTime(v.meta?.generatedAt, lang);
   const dataAsOf = formatDateTime(v.dataAsOf, lang);
   const summarySourceKey =
     v.summary?.source === "llm" ? "report.summary.source.llm" : "report.summary.source.template";
 
-  const mileageStr =
-    vv.mileage !== null && vv.mileage !== undefined ? num(vv.mileage) + " " + t("odo.miles") : "—";
+  const flags = Array.isArray(v.flags) ? v.flags : [];
+  const issues = flags.filter((f) => f.severity === "fail" || f.severity === "warn").length;
+  const records = v.title?.records?.length ?? 0;
+  const readings = v.odometer?.length ?? 0;
+  const mileageStr = has(vv.mileage) ? num(vv.mileage) : "—";
 
   $("#report-body").innerHTML = `
-    <div class="panel-head rep-head">
-      <p class="eyebrow">${esc(t("report.eyebrow"))}</p>
+    <div class="panel-head">
       <h1 class="h1">${esc(t("report.title"))}</h1>
     </div>
 
-    <div class="rep-banner is-${esc(v.verdict)}">
-      <span class="rep-banner-icon" aria-hidden="true">${esc(icon)}</span>
-      <span class="rep-banner-body">
-        <span class="rep-banner-title">${esc(t(verdictKey))}</span>
-        <span class="rep-banner-sub">${esc(vehicleName(vv) || v.vin)} · ${esc(v.vin)}</span>
-      </span>
+    <div class="verdict is-${verdict}">
+      <div class="verdict-top">
+        <span class="verdict-icon" aria-hidden="true">${icon(verdictIcon)}</span>
+        <div>
+          <span class="verdict-title">${esc(t(`report.verdict.${verdict}`))}</span>
+          <span class="verdict-sub">${esc(vehicleName(vv) || v.vin)}</span>
+          <span class="veh-vin-row"><span class="veh-vin">${esc(v.vin)}</span>${copyBtn(v.vin, "report.copyVin")}</span>
+        </div>
+      </div>
+      <div class="stats">
+        <div class="stat"><div class="stat-k">${esc(t("report.stat.issues"))}</div><div class="stat-v">${esc(issues)}</div></div>
+        <div class="stat"><div class="stat-k">${esc(t("report.stat.mileage"))}</div><div class="stat-v">${esc(mileageStr)}</div></div>
+        <div class="stat"><div class="stat-k">${esc(t("report.stat.state"))}</div><div class="stat-v">${esc(v.title?.state || "—")}</div></div>
+        <div class="stat"><div class="stat-k">${esc(t("report.stat.records"))}</div><div class="stat-v">${esc(records)}</div></div>
+      </div>
     </div>
 
-    <div class="card">
-      <div class="veh">
-        <div class="veh-grid">
+    <section class="rep-section">
+      <p class="section-label">${esc(t("report.section.flags"))}<span class="aside mono">${esc(flags.length)}</span></p>
+      <div class="card card-flush">
+        <ul class="flag-list">${renderFlags(v, lang)}</ul>
+      </div>
+    </section>
+
+    <section class="rep-section">
+      <p class="section-label">${esc(t("report.section.odometer"))}<span class="aside">${esc(tf("report.odo.readings", { n: readings }))}</span></p>
+      <div class="card">${renderOdometer(v)}</div>
+    </section>
+
+    <section class="rep-section">
+      <p class="section-label">${esc(t("report.section.title"))}<span class="aside mono">${esc(v.title?.state || "—")}</span></p>
+      <div class="card">${renderTitleTimeline(v)}</div>
+    </section>
+
+    ${renderAuctionSection(v)}
+
+    <section class="rep-section">
+      <p class="section-label">${esc(t("report.section.summary"))}</p>
+      <div class="card">
+        <p class="summary-text">${esc(v.summary?.[lang] ?? v.summary?.en ?? "")}</p>
+        <p class="summary-source">${icon(v.summary?.source === "llm" ? "sparkle" : "doc", "ico-sm")}<span>${esc(t(summarySourceKey))}</span></p>
+      </div>
+      <p class="rep-note">${icon("info", "ico-sm")}<span>${esc(t("report.note.absence"))}</span></p>
+    </section>
+
+    <section class="rep-section">
+      <p class="section-label">${esc(t("report.section.meta"))}</p>
+      <div class="card">
+        <div class="spec-grid">
           ${specCell("spec.make", vv.make)}
           ${specCell("spec.model", [vv.model, vv.trim].filter(Boolean).join(" ") || null)}
           ${specCell("spec.year", vv.year)}
@@ -741,57 +997,20 @@ function renderReport() {
           ${specCell("spec.engine", vv.engine)}
           ${specCell("spec.drive", vv.drive)}
           ${specCell("spec.origin", vv.origin)}
-          ${specCell("spec.mileage", mileageStr)}
+          ${specCell("spec.mileage", has(vv.mileage) ? num(vv.mileage) + " " + t("odo.miles") : "—")}
+        </div>
+        <div class="rep-meta">
+          <div class="rep-meta-row"><span>${esc(t("report.meta.source"))}</span><span class="mono">${esc(v.source)}</span></div>
+          <div class="rep-meta-row"><span>${esc(t("report.meta.dataAsOf"))}</span><span class="mono">${esc(dataAsOf)}</span></div>
+          <div class="rep-meta-row"><span>${esc(t("report.meta.ref"))}</span><span class="mono">${esc(ref)}</span></div>
+          <div class="rep-meta-row"><span>${esc(t("report.meta.generated"))}</span><span class="mono">${esc(generated)}</span></div>
         </div>
       </div>
-    </div>
-
-    <div class="rep-section">
-      <p class="rep-section-title">${esc(t("report.section.flags"))}</p>
-      <div class="card card-flush">
-        <ul class="flag-list">${renderFlags(v, lang)}</ul>
-      </div>
-    </div>
-
-    <div class="rep-section">
-      <p class="rep-section-title">
-        <span>${esc(t("report.section.title"))}</span>
-        <span class="mono">${esc(v.title?.state || "—")}</span>
-      </p>
-      <div class="card card-flush">${renderTitleTable(v)}</div>
-    </div>
-
-    <div class="rep-section">
-      <p class="rep-section-title">
-        <span>${esc(t("report.section.odometer"))}</span>
-        <span>${vv.mileage !== null && vv.mileage !== undefined ? `<span class="mono">${esc(num(vv.mileage))}</span> ${esc(t("odo.miles"))}` : "—"}</span>
-      </p>
-      <div class="card">${renderOdometer(v)}</div>
-    </div>
-
-    ${renderAuctionSection(v)}
-
-    <div class="rep-section">
-      <p class="rep-section-title">${esc(t("report.section.summary"))}</p>
-      <div class="card">
-        <p class="summary-text">${esc(v.summary?.[lang] ?? v.summary?.en ?? "")}</p>
-        <p class="summary-source">${esc(t(summarySourceKey))}</p>
-      </div>
-    </div>
-
-    <p class="rep-note">${esc(t("report.note.absence"))}</p>
-
-    <div class="rep-meta">
-      <div class="rep-meta-row"><span>${esc(t("report.meta.vin"))}</span><span class="mono">${esc(v.vin)}</span></div>
-      <div class="rep-meta-row"><span>${esc(t("report.meta.source"))}</span><span class="mono">${esc(v.source)}</span></div>
-      <div class="rep-meta-row"><span>${esc(t("report.meta.dataAsOf"))}</span><span class="mono">${esc(dataAsOf)}</span></div>
-      <div class="rep-meta-row"><span>${esc(t("report.meta.ref"))}</span><span class="mono">${esc(ref)}</span></div>
-      <div class="rep-meta-row"><span>${esc(t("report.meta.generated"))}</span><span class="mono">${esc(generated)}</span></div>
-    </div>
+    </section>
 
     <div class="rep-actions">
-      <button class="btn btn-primary" type="button" id="report-new">${esc(t("report.newSearch"))}</button>
-      <button class="btn btn-ghost" type="button" id="report-print">${esc(t("report.print"))}</button>
+      <button class="btn btn-primary" type="button" id="report-new">${icon("search")}<span>${esc(t("report.newSearch"))}</span></button>
+      <button class="btn btn-secondary" type="button" id="report-print">${icon("print")}<span>${esc(t("report.print"))}</span></button>
     </div>`;
 }
 
@@ -810,27 +1029,11 @@ async function submitVin(rawVin) {
 
   setVinErrorKey(null);
   $("#vin-input").value = result.vin;
-  updateVinCount();
+  updateVinUi();
+  $("#vin-input").blur();
 
-  // If already unlocked locally, openPreview handles fetching the report directly
-  if (findUnlocked(result.vin)) {
-    await openPreview(result.vin);
-    return;
-  }
-
-  setSubmitLoading(true);
-  try {
-    const preview = await getPreview(result.vin);
-    if (!preview.availability?.hasRecords) {
-      setVinErrorKey("err.noRecords");
-      return;
-    }
-    await openPreview(result.vin, preview);
-  } catch (err) {
-    setVinErrorKey(mapApiErrorToKey(err));
-  } finally {
-    setSubmitLoading(false);
-  }
+  // openPreview loads the report directly when the VIN is already unlocked.
+  await openPreview(result.vin);
 }
 
 async function handlePayAction() {
@@ -849,29 +1052,77 @@ async function handlePayAction() {
     return;
   }
 
+  const btn = $("#pay-done");
   if (state.config.demoMode && o.paymentMode === "mock") {
-    const btn = $("#pay-done");
-    btn.disabled = true;
-    btn.classList.add("is-loading");
+    setBtn(btn, { loading: true });
     try {
       await devConfirm(o.orderId, o.token);
       o.status = "PAID";
       renderCheckoutState();
       await pollOrderStatusOnce();
     } catch (err) {
-      const statusEl = $("#pay-status");
-      statusEl.hidden = false;
-      statusEl.className = "pay-status is-warn";
-      statusEl.textContent = t(mapApiErrorToKey(err));
-      btn.disabled = false;
-      btn.classList.remove("is-loading");
+      setPayStatus("warn", t(mapApiErrorToKey(err)));
+      haptic("error");
+      setBtn(btn, { loading: false });
     }
   } else {
+    setBtn(btn, { loading: true });
     await pollOrderStatusOnce();
+    if (state.order?.status === "PENDING") setBtn(btn, { loading: false });
   }
 }
 
+async function handlePaste() {
+  const text = await readClipboard();
+  if (text === null) {
+    toast(t("toast.pasteFail"), { kind: "info" });
+    $("#vin-input").focus();
+    return;
+  }
+  const vin = normalizeVin(text).slice(0, 17);
+  if (!vin) {
+    toast(t("toast.pasteEmpty"), { kind: "warn" });
+    return;
+  }
+  $("#vin-input").value = vin;
+  setVinErrorKey(null);
+  updateVinUi();
+}
+
+async function handleCopy(btn) {
+  const ok = await copyText(btn.dataset.copy || "");
+  if (ok) {
+    toast(t("toast.copied"), { kind: "ok", ms: 1600 });
+    const prev = btn.innerHTML;
+    btn.classList.add("is-done");
+    btn.innerHTML = icon("check", "ico-sm");
+    setTimeout(() => {
+      btn.classList.remove("is-done");
+      btn.innerHTML = prev;
+    }, 1400);
+  } else {
+    haptic("error");
+    toast(t("toast.copyFail"), { kind: "error" });
+  }
+}
+
+/** Static icons in index.html are injected once, before i18n runs. */
+function mountStaticIcons() {
+  $$("#trust-list li[data-icon]").forEach((li) => li.insertAdjacentHTML("afterbegin", icon(li.dataset.icon)));
+  $("#vin-clear").innerHTML = icon("clear");
+  $("#vin-paste").innerHTML = icon("paste");
+  $("#copy-ref").innerHTML = icon("copy", "ico-sm");
+  $("#save-qr").innerHTML = `${icon("download")}<span data-i18n="checkout.saveQr"></span>`;
+  $$("[data-back]").forEach((b) => {
+    const key = b.getAttribute("data-i18n");
+    b.removeAttribute("data-i18n");
+    b.innerHTML = `${icon("back", "ico-sm")}<span data-i18n="${key}"></span>`;
+  });
+}
+
 async function init() {
+  mountStaticIcons();
+  buildPlate();
   initI18n();
   // Trigger localStorage migration early
   getUnlockedList();
@@ -885,7 +1136,7 @@ async function init() {
 
   renderExamples();
   renderRecent();
-  updateVinCount();
+  updateVinUi();
   goTo(1);
 
   const input = $("#vin-input");
@@ -897,8 +1148,8 @@ async function init() {
       input.value = cleaned;
       input.setSelectionRange(cleaned.length, cleaned.length);
     }
-    updateVinCount();
-    if (input.getAttribute("aria-invalid") === "true") setVinErrorKey(null);
+    if (state.vinErrorKey) setVinErrorKey(null);
+    updateVinUi();
   });
 
   form.addEventListener("submit", (e) => {
@@ -906,11 +1157,19 @@ async function init() {
     submitVin();
   });
 
+  $("#vin-paste").addEventListener("click", handlePaste);
+  $("#vin-clear").addEventListener("click", () => {
+    input.value = "";
+    setVinErrorKey(null);
+    updateVinUi();
+    input.focus();
+  });
+
   $("#example-chips").addEventListener("click", (e) => {
     const chip = e.target.closest("[data-vin]");
     if (!chip) return;
-    $("#vin-input").value = chip.dataset.vin;
-    updateVinCount();
+    input.value = chip.dataset.vin;
+    updateVinUi();
     submitVin(chip.dataset.vin);
   });
 
@@ -923,12 +1182,30 @@ async function init() {
   $("#clear-recent").addEventListener("click", () => {
     writeJson(LS_RECENT, []);
     renderRecent();
+    toast(t("toast.recentCleared"), { kind: "info", ms: 1600 });
   });
 
   $("#go-checkout").addEventListener("click", openCheckout);
   $("#pay-done").addEventListener("click", handlePayAction);
+  $("#save-qr").addEventListener("click", saveQrImage);
+
+  // Light tap feedback on every control.
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      const el = e.target.closest(".btn, .chip, .recent-item, .icon-btn, .lang-btn, .link-btn");
+      if (el && !el.disabled) haptic(el.classList.contains("lang-btn") ? "select" : "tap");
+    },
+    { passive: true }
+  );
 
   document.addEventListener("click", (e) => {
+    const copy = e.target.closest("[data-copy]");
+    if (copy) {
+      handleCopy(copy);
+      return;
+    }
+
     const back = e.target.closest("[data-back]");
     if (back) {
       const target = back.dataset.back;
@@ -947,15 +1224,14 @@ async function init() {
     }
 
     if (e.target.closest("#report-new")) {
-      $("#vin-input").value = "";
-      updateVinCount();
+      input.value = "";
       setVinErrorKey(null);
+      updateVinUi();
       renderRecent();
       state.vin = "";
       state.preview = null;
       state.report = null;
-      goTo(1);
-      $("#vin-input").focus();
+      Promise.resolve(goTo(1)).then(() => input.focus());
       return;
     }
 
@@ -967,11 +1243,13 @@ async function init() {
   document.addEventListener("vinlarn:langchange", () => {
     renderExamples();
     renderRecent();
-    if (state.vinLoading) $("#vin-submit").textContent = t("search.checking");
-    if (state.vinErrorKey) $("#vin-msg").textContent = t(state.vinErrorKey);
-    if (state.step === 2 && state.preview) renderPreview();
-    if (state.step === 3 && state.order) renderCheckoutState();
-    if (state.step === 4 && state.report) renderReport();
+    updateVinUi();
+    setBtn($("#vin-submit"), { label: t(state.vinLoading ? "search.checking" : "search.button"), loading: state.vinLoading });
+    if (state.vinErrorKey) $("#vin-msg").innerHTML = icon("alert", "ico-sm") + `<span>${esc(t(state.vinErrorKey))}</span>`;
+    renderPreviewStatic(state.preview?.price || state.config.price);
+    if (state.preview) renderPreview();
+    if (state.order) renderCheckoutState();
+    if (state.report) renderReport();
   });
 
   // Resume pending checkout after page reload

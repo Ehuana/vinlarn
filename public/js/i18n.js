@@ -137,6 +137,43 @@ export const DICT = {
     "odo.date": "កាលបរិច្ឆេទ",
     "odo.miles": "ម៉ាយ",
 
+    /* ── redesign ───────────────────────── */
+    "step.1": "ឆែក VIN",
+    "step.2": "សង្ខេប",
+    "step.3": "ទូទាត់",
+    "step.4": "របាយការណ៍",
+    "vin.group.wmi": "ក្រុមហ៊ុន",
+    "vin.group.vds": "លក្ខណៈ",
+    "vin.group.check": "ពិនិត្យ",
+    "vin.group.vis": "លេខសេរី",
+    "vin.checkOk": "លេខពិនិត្យត្រឹមត្រូវ",
+    "vin.checkBad": "លេខពិនិត្យ (ខ្ទង់ទី ៩) មិនត្រូវ",
+    "vin.left": "នៅសល់ {n} ខ្ទង់",
+    "search.examplesAside": "ទិន្នន័យសាកល្បង",
+    "recent.unlocked": "បានដោះសោ",
+    "action.paste": "បិទភ្ជាប់",
+    "action.clear": "លុប",
+    "action.copy": "ចម្លង",
+    "toast.copied": "បានចម្លង",
+    "toast.copyFail": "មិនអាចចម្លងបានទេ",
+    "toast.pasteFail": "សូមចុចសង្កត់លើប្រអប់ ហើយជ្រើស Paste",
+    "toast.pasteEmpty": "មិនមាន VIN ក្នុង clipboard ទេ",
+    "toast.paid": "បានទទួលការទូទាត់",
+    "toast.reportReady": "របាយការណ៍រួចរាល់",
+    "toast.qrSaved": "បានរក្សាទុក QR",
+    "toast.recentCleared": "បានលុបបញ្ជី",
+    "preview.sectionsFound": "{n} ផ្នែកមានកំណត់ត្រា",
+    "checkout.saveQr": "រក្សាទុក QR ជារូបភាព",
+    "checkout.saveHint": "បង់ពីទូរស័ព្ទនេះ? រក្សាទុក QR រួចបើកវាពីមុខងារ ស្កេនពីរូបភាព ក្នុងកម្មវិធីធនាគារ។",
+    "checkout.paidTitle": "បានទូទាត់",
+    "report.stat.mileage": "គីឡូចុងក្រោយ",
+    "report.stat.state": "រដ្ឋ",
+    "report.stat.records": "កំណត់ត្រា",
+    "report.stat.issues": "ចំណុចត្រូវប្រយ័ត្ន",
+    "report.odo.readings": "{n} ដង",
+    "report.odo.suspect": "សង្ស័យកែគីឡូ",
+    "report.copyVin": "ចម្លង VIN",
+
     "footer.note": "VinLarn គឺជាគំរូពិសោធន៍។ ទិន្នន័យទាំងអស់ជាទិន្នន័យសាកល្បង។"
   },
 
@@ -268,6 +305,43 @@ export const DICT = {
     "odo.date": "Date",
     "odo.miles": "Miles",
 
+    /* ── redesign ───────────────────────── */
+    "step.1": "VIN",
+    "step.2": "Preview",
+    "step.3": "Pay",
+    "step.4": "Report",
+    "vin.group.wmi": "Maker",
+    "vin.group.vds": "Vehicle",
+    "vin.group.check": "Check",
+    "vin.group.vis": "Serial",
+    "vin.checkOk": "Check digit valid",
+    "vin.checkBad": "Check digit (9th character) doesn't match",
+    "vin.left": "{n} characters left",
+    "search.examplesAside": "Sample data",
+    "recent.unlocked": "Unlocked",
+    "action.paste": "Paste",
+    "action.clear": "Clear",
+    "action.copy": "Copy",
+    "toast.copied": "Copied",
+    "toast.copyFail": "Couldn't copy",
+    "toast.pasteFail": "Long-press the field and choose Paste",
+    "toast.pasteEmpty": "No VIN found on the clipboard",
+    "toast.paid": "Payment received",
+    "toast.reportReady": "Report ready",
+    "toast.qrSaved": "QR saved",
+    "toast.recentCleared": "List cleared",
+    "preview.sectionsFound": "{n} sections have records",
+    "checkout.saveQr": "Save QR as image",
+    "checkout.saveHint": "Paying on this phone? Save the QR, then open it with scan-from-gallery in your banking app.",
+    "checkout.paidTitle": "Paid",
+    "report.stat.mileage": "Last odometer",
+    "report.stat.state": "Title state",
+    "report.stat.records": "Records",
+    "report.stat.issues": "Issues",
+    "report.odo.readings": "{n} readings",
+    "report.odo.suspect": "Possible rollback",
+    "report.copyVin": "Copy VIN",
+
     "footer.note": "VinLarn is a prototype. All data shown is sample data."
   }
 };
@@ -304,6 +378,15 @@ export function apply(lang = getLang()) {
     const key = el.getAttribute("data-i18n-ph");
     const val = t(key, lang);
     if (val !== key) el.setAttribute("placeholder", val);
+  });
+
+  document.querySelectorAll("[data-i18n-aria]").forEach((el) => {
+    const key = el.getAttribute("data-i18n-aria");
+    const val = t(key, lang);
+    if (val !== key) {
+      el.setAttribute("aria-label", val);
+      el.setAttribute("title", val);
+    }
   });
 
   document.querySelectorAll("[data-lang-btn]").forEach((btn) => {

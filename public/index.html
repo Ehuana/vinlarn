@@ -5,11 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>VinLarn — ឆែកប្រវត្តិរថយន្តនាំចូលពីអាមេរិក</title>
 <meta name="description" content="Check US vehicle history by VIN before you buy in Cambodia. Title brands, salvage and flood damage, odometer rollback, and auction photos." />
-<meta name="theme-color" content="#F8FAFC" />
+<meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)" />
+<meta name="theme-color" content="#111A2B" media="(prefers-color-scheme: dark)" />
+<meta name="color-scheme" content="light dark" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Kantumruy+Pro:wght@400;500;600;700&display=swap" rel="stylesheet" />
 <script src="https://cdn.tailwindcss.com"></script>
+<script>tailwind.config = { corePlugins: { preflight: false } };</script>
 <link rel="stylesheet" href="css/styles.css" />
 </head>
 <body>
@@ -17,65 +20,83 @@
 <div class="app-shell">
 
   <header class="app-header">
-    <div class="brand">
-      <span class="brand-mark" aria-hidden="true">V</span>
-      <span class="brand-text">
-        <span class="brand-name">VinLarn</span>
-        <span class="brand-sub" data-i18n="brand.short"></span>
-      </span>
+    <div class="app-bar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">V</span>
+        <span class="brand-text">
+          <span class="brand-name">VinLarn</span>
+          <span class="brand-sub" data-i18n="brand.short"></span>
+        </span>
+      </div>
+      <div class="lang-toggle" role="group" aria-label="Language">
+        <span class="lang-thumb" aria-hidden="true"></span>
+        <button type="button" class="lang-btn is-active" data-lang-btn="km" aria-pressed="true">ខ្មែរ</button>
+        <button type="button" class="lang-btn" data-lang-btn="en" aria-pressed="false">EN</button>
+      </div>
     </div>
-    <div class="lang-toggle" role="group" aria-label="Language">
-      <button type="button" class="lang-btn is-active" data-lang-btn="km" aria-pressed="true">ខ្មែរ</button>
-      <button type="button" class="lang-btn" data-lang-btn="en" aria-pressed="false">EN</button>
-    </div>
-  </header>
 
-  <div class="progress" id="progress" role="progressbar" aria-valuemin="1" aria-valuemax="4" aria-valuenow="1" aria-label="Step">
-    <span class="progress-seg is-active"></span>
-    <span class="progress-seg"></span>
-    <span class="progress-seg"></span>
-    <span class="progress-seg"></span>
-  </div>
+    <ol class="stepper" id="progress" aria-label="Progress">
+      <li class="step is-active"><span class="step-bar"></span><span class="step-label" data-i18n="step.1"></span></li>
+      <li class="step"><span class="step-bar"></span><span class="step-label" data-i18n="step.2"></span></li>
+      <li class="step"><span class="step-bar"></span><span class="step-label" data-i18n="step.3"></span></li>
+      <li class="step"><span class="step-bar"></span><span class="step-label" data-i18n="step.4"></span></li>
+    </ol>
+  </header>
 
   <main class="app-main">
 
     <!-- ══ 1 · SEARCH ══ -->
     <section class="panel" id="panel-search" data-step="1">
       <div class="panel-head">
-        <p class="eyebrow" data-i18n="search.eyebrow"></p>
         <h1 class="h1" data-i18n="search.title"></h1>
         <p class="lede" data-i18n="search.subtitle"></p>
       </div>
 
       <form class="card vin-form" id="vin-form" novalidate>
         <label class="field-label" for="vin-input" data-i18n="search.label"></label>
-        <input
-          id="vin-input"
-          class="vin-input"
-          type="text"
-          inputmode="text"
-          autocomplete="off"
-          autocorrect="off"
-          autocapitalize="characters"
-          spellcheck="false"
-          maxlength="24"
-          aria-describedby="vin-msg"
-          data-i18n-ph="search.placeholder"
-        />
+        <div class="vin-field" id="vin-field">
+          <input
+            id="vin-input"
+            class="vin-input"
+            type="text"
+            inputmode="text"
+            autocomplete="off"
+            autocorrect="off"
+            autocapitalize="characters"
+            spellcheck="false"
+            maxlength="24"
+            enterkeyhint="search"
+            aria-describedby="vin-msg vin-hint"
+            data-i18n-ph="search.placeholder"
+          />
+          <button type="button" class="icon-btn" id="vin-clear" data-i18n-aria="action.clear" hidden></button>
+          <button type="button" class="icon-btn" id="vin-paste" data-i18n-aria="action.paste"></button>
+        </div>
+
+        <div class="vin-plate" id="vin-plate" aria-hidden="true">
+          <div class="vin-group" data-g="wmi"><div class="vin-cells"></div><span class="vin-group-label" data-i18n="vin.group.wmi"></span></div>
+          <div class="vin-group" data-g="vds"><div class="vin-cells"></div><span class="vin-group-label" data-i18n="vin.group.vds"></span></div>
+          <div class="vin-group" data-g="check"><div class="vin-cells"></div><span class="vin-group-label" data-i18n="vin.group.check"></span></div>
+          <div class="vin-group" data-g="vis"><div class="vin-cells"></div><span class="vin-group-label" data-i18n="vin.group.vis"></span></div>
+        </div>
+
         <div class="vin-meta">
-          <span class="vin-hint" data-i18n="search.hint"></span>
+          <span class="vin-hint" id="vin-hint"></span>
           <span class="vin-count mono" id="vin-count">0/17</span>
         </div>
-        <p class="form-msg" id="vin-msg" role="status" aria-live="polite"></p>
-        <button class="btn btn-primary" type="submit" id="vin-submit" data-i18n="search.button"></button>
+        <p class="form-msg" id="vin-msg" role="alert" aria-live="assertive"></p>
+        <button class="btn btn-primary" type="submit" id="vin-submit">
+          <span class="spinner" aria-hidden="true"></span>
+          <span class="btn-label" data-i18n="search.button"></span>
+        </button>
       </form>
 
-      <div class="block" id="examples-block">
-        <p class="eyebrow" data-i18n="search.examples"></p>
+      <div class="block" id="examples-block" hidden>
+        <p class="section-label"><span data-i18n="search.examples"></span><span class="aside" data-i18n="search.examplesAside"></span></p>
         <div class="chips" id="example-chips"></div>
       </div>
 
-      <div class="card card-flush" id="recent-card" hidden>
+      <div class="card card-flush block" id="recent-card" hidden>
         <div class="card-head">
           <p class="card-title" data-i18n="search.recent"></p>
           <button class="link-btn" type="button" id="clear-recent" data-i18n="search.clearRecent"></button>
@@ -83,17 +104,16 @@
         <ul class="recent-list" id="recent-list"></ul>
       </div>
 
-      <ul class="trust">
-        <li data-i18n="trust.1"></li>
-        <li data-i18n="trust.2"></li>
-        <li data-i18n="trust.3"></li>
+      <ul class="trust" id="trust-list">
+        <li data-icon="database"><span data-i18n="trust.1"></span></li>
+        <li data-icon="eyeOff"><span data-i18n="trust.2"></span></li>
+        <li data-icon="receipt"><span data-i18n="trust.3"></span></li>
       </ul>
     </section>
 
     <!-- ══ 2 · PREVIEW ══ -->
     <section class="panel" id="panel-preview" data-step="2" hidden>
       <div class="panel-head">
-        <p class="eyebrow" data-i18n="preview.eyebrow"></p>
         <h1 class="h1" data-i18n="preview.title"></h1>
       </div>
 
@@ -104,21 +124,24 @@
           <p class="card-title" data-i18n="preview.records"></p>
           <span class="count-badge mono" id="preview-count">0</span>
         </div>
-        <ul class="locked-list" id="preview-locked"></ul>
-        <p class="locked-hint" data-i18n="preview.lockedHint"></p>
+        <ul class="locked-grid" id="preview-locked"></ul>
+        <p class="locked-hint" id="preview-locked-hint"></p>
       </div>
 
       <div class="card price-card">
         <div class="price-row">
           <div>
-            <p class="eyebrow" data-i18n="preview.priceLabel"></p>
-            <p class="price mono"><span id="price-usd">—</span><span class="price-alt" id="price-khr"></span></p>
+            <p class="price-k" data-i18n="preview.priceLabel"></p>
+            <p class="price"><span class="price-main" id="price-usd">—</span><span class="price-alt" id="price-khr"></span></p>
           </div>
           <span class="pill pill-neutral" data-i18n="preview.oneTime"></span>
         </div>
         <ul class="includes" id="preview-includes"></ul>
-        <button class="btn btn-primary" type="button" id="go-checkout" data-i18n="preview.pay"></button>
-        <p class="fineprint" data-i18n="preview.paymentNote"></p>
+        <button class="btn btn-primary" type="button" id="go-checkout">
+          <span class="spinner" aria-hidden="true"></span>
+          <span class="btn-label" data-i18n="preview.pay"></span>
+        </button>
+        <p class="fineprint" id="preview-fineprint"></p>
       </div>
 
       <button class="btn btn-ghost" type="button" data-back="search" data-i18n="preview.back"></button>
@@ -127,35 +150,55 @@
     <!-- ══ 3 · CHECKOUT ══ -->
     <section class="panel" id="panel-checkout" data-step="3" hidden>
       <div class="panel-head">
-        <p class="eyebrow" data-i18n="checkout.eyebrow"></p>
         <h1 class="h1" data-i18n="checkout.title"></h1>
       </div>
 
       <div class="card pay-card">
-        <div class="qr-frame">
-          <div class="qr-code" id="qr-code" aria-hidden="true"></div>
-          <span class="qr-badge mono">KHQR</span>
+        <div class="pay-head">
+          <div>
+            <p class="pay-amount" id="pay-usd">—</p>
+            <p class="pay-khr" id="pay-khr"></p>
+          </div>
+          <span class="pill pill-neutral" id="pay-mode-pill">KHQR</span>
         </div>
 
-        <p class="pay-amount mono"><span id="pay-usd">—</span></p>
-        <p class="pay-khr" id="pay-khr"></p>
+        <div class="qr-frame" id="qr-frame">
+          <div class="qr-code" id="qr-code" aria-hidden="true"></div>
+          <div class="qr-done" id="qr-done" hidden></div>
+          <span class="qr-badge">KHQR</span>
+        </div>
 
-        <div class="pay-rows">
-          <div class="pay-row">
-            <span data-i18n="checkout.ref"></span>
-            <span class="mono" id="pay-ref">—</span>
-          </div>
-          <div class="pay-row">
+        <div class="timebar" id="timebar">
+          <div class="timebar-track"><div class="timebar-fill" id="timebar-fill"></div></div>
+          <div class="timebar-meta">
             <span data-i18n="checkout.expires"></span>
             <span class="mono" id="pay-timer">10:00</span>
           </div>
         </div>
 
-        <p class="pay-scan" id="pay-scan" data-i18n="checkout.scan"></p>
-        <p class="pay-status" id="pay-status" role="status" aria-live="polite" hidden></p>
+        <div class="pay-status" id="pay-status" role="status" aria-live="polite">
+          <span class="pulse" aria-hidden="true"></span>
+          <span id="pay-status-text"></span>
+        </div>
 
-        <button class="btn btn-primary" type="button" id="pay-done" data-i18n="checkout.paid"></button>
-        <button class="btn btn-ghost" type="button" data-back="preview" data-i18n="checkout.cancel"></button>
+        <p class="pay-scan" id="pay-scan" data-i18n="checkout.scan"></p>
+
+        <div class="pay-rows">
+          <div class="pay-row">
+            <span data-i18n="checkout.ref"></span>
+            <span class="pay-row-v"><span class="mono" id="pay-ref">—</span><button type="button" class="icon-btn" id="copy-ref" data-i18n-aria="action.copy"></button></span>
+          </div>
+        </div>
+
+        <div class="pay-actions">
+          <button class="btn btn-primary" type="button" id="pay-done">
+            <span class="spinner" aria-hidden="true"></span>
+            <span class="btn-label" data-i18n="checkout.paid"></span>
+          </button>
+          <button class="btn btn-secondary" type="button" id="save-qr"></button>
+          <p class="save-hint" id="save-hint" data-i18n="checkout.saveHint"></p>
+          <button class="btn btn-ghost" type="button" data-back="preview" data-i18n="checkout.cancel"></button>
+        </div>
       </div>
 
       <p class="demo-note" id="checkout-demo-note" data-i18n="checkout.demo" hidden></p>
