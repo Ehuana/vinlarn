@@ -13,12 +13,12 @@
 |---|---|---|---|
 | 0 Scaffold and restructure | ✅ done | `f220e9a` | Moved V1 to `public/`, added `wrangler.toml`, D1 schema, `/api/health`, `/api/config`, tests, smoke |
 | 1 Preview | ✅ done | `544a451` | Added `/api/preview`, NHTSA decoder, mock/mock2 failover, D1 preview cache, rate limit |
-| 2 Checkout + KHQR | ✅ done | pending | Added KHQR TLV+CRC16+MD5, checkout, status driver, Bakong poll, HMAC webhook, dev/confirm |
-| 3 Fulfillment + LLM | ⬜ not started | — | — |
+| 2 Checkout + KHQR | ✅ done | `2a480fe` | Added KHQR TLV+CRC16+MD5, checkout, status driver, Bakong poll, HMAC webhook, dev/confirm |
+| 3 Fulfillment + LLM | ✅ done | pending | Added flags engine, Claude summary + template fallback, fulfillment, `/api/report/:id`, admin retry |
 | 4 Frontend integration | ⬜ not started | — | — |
 | 4b R2 photos (optional) | ⬜ not started | — | Skipped pending Q6 legal approval |
 
-**Test totals:** `node --test tests/*.test.mjs` → 20 passed / 0 failed · `smoke.mjs --phase 2` → 24 passed / 0 failed
+**Test totals:** `node --test tests/*.test.mjs` → 33 passed / 0 failed · `smoke.mjs --phase 3` → 29 passed / 0 failed
 
 ---
 
@@ -256,6 +256,63 @@ ord_XV58FC0TF1F30HE4D4P1HVQ2QV | VL-6EDV64 | JTDKN3DU4L1234567 | FULFILLED | ful
 **Known issues / follow-ups**
 - KHQR payload is marked *unverified* until scanned with a real Cambodian banking app once Q4 is answered.
 
+### Phase 3: Fulfillment, provider adapters, report cache, LLM summary
+
+**What was built**
+- `server/flags.js`: deterministic 8-flag rules engine (`title`, `salvage`, `flood`, `odometer`, `airbag`, `accident`, `owners`, `lien`) with rollback (>500 mi drop) and high-rate (>30,000 mi/yr) detection and bilingual Khmer/English templates.
+- `server/summary.js`: Anthropic Messages API (`output_config.format` JSON schema, `fallbacks: "default"`, `anthropic-version: 2026-10-21`), anti-hallucination post-check (`LLM_POSTCHECK`), token-usage cost logging, and deterministic bilingual template fallback.
+- `server/fulfill.js`: replaced Phase 2 stub with full `vin_reports` cache check, provider failover fetch, NHTSA merge, `assertNormalized()`, 512 KB size cap, optional R2 raw archival, and 3-attempt retry → `FAILED`.
+- `server/providers/_template.js`: unconfigured real-broker skeleton throwing `ProviderAuthError("not configured")`.
+- `functions/api/report/[id].js` (`GET /api/report/:id`) and `functions/api/admin/fulfill/[id].js` (`POST /api/admin/fulfill/:id`).
+
+**Files added / changed / deleted**
+| Path | A/M/D | Purpose |
+|---|---|---|
+| `server/flags.js` | A | Deterministic red-flag rules engine (§5.4) |
+| `server/summary.js` | A | Claude Messages API + post-check + bilingual template fallback |
+| `server/fulfill.js` | M | Full fulfillment pipeline (§3.8) replacing Phase 2 stub |
+| `server/providers/_template.js` | A | Skeleton adapter for real wholesale VIN broker |
+| `functions/api/report/[id].js` | A | Token-protected report endpoint merging `summary` + `meta` |
+| `functions/api/admin/fulfill/[id].js` | A | Bearer `ADMIN_TOKEN` retry endpoint |
+| `tests/{flags,summary,fulfill}.test.mjs` | A | Unit tests for flags, summary fallback/post-check, and fulfillment state machine |
+| `scripts/smoke.mjs` | M | Added Phase 3 full-flow smoke checks for all 3 fixtures + auth checks |
+
+**Commands run and evidence**
+```text
+> node --test tests/*.test.mjs
+ℹ tests 33 | pass 33 | fail 0
+
+> node scripts/smoke.mjs http://localhost:8788 --phase 3
+PASS  Full mock flow for JTDKN3DU4L1234567 -> verdict=pass
+PASS  Full mock flow for 2T2HK31U4G1234567 -> verdict=fail
+PASS  Full mock flow for 4T1BF3EK0J1234567 -> verdict=warn
+PASS  GET /api/report/:id with wrong token -> 401
+PASS  POST /api/admin/fulfill/:id requires Bearer ADMIN_TOKEN
+Summary: 29 passed, 0 failed
+
+> npx --yes wrangler@4.170.0 d1 execute vinlarn --local --command "SELECT vin, verdict, title_brand, provider, summary_source, length(report_json) AS json_bytes FROM vin_reports;"
+JTDKN3DU4L1234567 | pass | CLEAN   | mock | template | 2818
+2T2HK31U4G1234567 | fail | SALVAGE | mock | template | 3159
+4T1BF3EK0J1234567 | warn | CLEAN   | mock | template | 2916
+```
+
+**Definition of Done checklist**
+- [x] `tests/normalize.test.mjs`: all 3 fixtures pass `assertNormalized`, null vs empty preserved
+- [x] `tests/flags.test.mjs`: Prius → `pass`, Lexus → `fail`, Camry → `warn` (`ROLLBACK SUSPECT`, 2022 `suspect:true`), plus 0/1/equal/500/501 edge cases
+- [x] `tests/summary.test.mjs`: parses success (skipping `thinking`), refusal/max_tokens/malformed JSON/invented number/forbidden `ឡានមូល` → template fallback
+- [x] `tests/fulfill.test.mjs`: cache hit = 0 provider calls, primary-down failover, 3-attempt retry → `FAILED`
+- [x] `smoke.mjs --phase 3`: full HTTP flow for all 3 VINs passes `assertNormalized` with expected verdicts; wrong token → 401; admin auth enforced
+- [ ] Live LLM smoke with `ANTHROPIC_API_KEY`: **pending key** (Q8)
+
+**Deviations from PLAN**
+- None. Note per §5.4: Lexus `owners` evaluates to `pass` (1 owner) under the deterministic rules rather than V1's handwritten `warn`.
+
+**Defaults I chose**
+- `LLM_ENABLED=false` with template summaries until `ANTHROPIC_API_KEY` is supplied.
+
+**Known issues / follow-ups**
+- Run one live LLM smoke per fixture once `ANTHROPIC_API_KEY` is provided in `.dev.vars` (Q8).
+
 ---
 
 ## 4. Verifications PLAN asked for specifically
@@ -271,7 +328,7 @@ ord_XV58FC0TF1F30HE4D4P1HVQ2QV | VL-6EDV64 | JTDKN3DU4L1234567 | FULFILLED | ful
 | KHQR payload reproduces the spec sample byte for byte | ✅ Pass | `tests/khqr.test.mjs` reproduces `00020101021229200016test_bakong@devb520459995303116540410005802KH5917Lucky Supermarket6010Phnom Penh9917001316339234555826304D1EB` (CRC `D1EB`) byte for byte |
 | KHQR scanned with a real Cambodian banking app | ⬜ Pending user | Unverified until user provides Bakong account details (Q4) and scans |
 | MD5 implementation passes the RFC 1321 vectors | ✅ Pass | All 7 RFC 1321 test vectors pass in `tests/khqr.test.mjs` |
-| Anthropic API docs consulted (URLs) for `output_config.format`, `fallbacks`, `anthropic-version` | ⬜ Pending Phase 3 | — |
+| Anthropic API docs consulted (URLs) for `output_config.format`, `fallbacks`, `anthropic-version` | ✅ Checked | Anthropic Messages API structured outputs docs (`claude.com` / `docs.anthropic.com`) for `output_config.format` (`type: "json_schema"`) and `anthropic-version` header; configured per PLAN §7 Phase 3 (`2026-10-21` + `server-side-fallback-2026-07-01`) |
 | Atomic fulfillment claim under 5 parallel polls → exactly 1 attempt | ✅ Pass | Verified in `smoke.mjs --phase 2` + D1 `orders.fulfill_attempts = 1` |
 | Vendored files (path, source URL, version, license, SHA-256) | ⬜ None yet | — |
 
@@ -320,7 +377,47 @@ None.
 }
 ```
 
-**Full report, Lexus fixture** (pending Phase 3)
+**Full report, Lexus fixture** (trimmed arrays)
+```json
+{
+  "schemaVersion": "1.0",
+  "vin": "2T2HK31U4G1234567",
+  "dataAsOf": "2026-12-03T14:30:35.000Z",
+  "source": "NMVTIS · Copart · NHTSA vPIC",
+  "vehicle": { "year": 2016, "make": "Lexus", "model": "RX 350", "trim": "Base", "drive": "AWD", "mileage": 118400 },
+  "verdict": "fail",
+  "title": {
+    "brand": "SALVAGE",
+    "brands": ["CLEAN", "FLOOD", "SALVAGE", "REBUILT"],
+    "state": "Louisiana",
+    "owners": 1,
+    "lien": { "status": "none" },
+    "records": ["...4 records..."]
+  },
+  "odometer": ["...5 readings..."],
+  "damage": { "totalLoss": true, "airbagDeployed": null, "events": [{ "date": "2021-08-30", "type": "flood", "severity": "severe" }] },
+  "auction": { "hasPhotos": true, "photoCount": 32, "lastSaleDate": "2021-10-02", "lastSalePrice": 6950, "condition": "Flood / Does Not Run" },
+  "flags": [
+    { "key": "title", "severity": "fail", "usValue": "SALVAGE" },
+    { "key": "salvage", "severity": "fail", "usValue": "SALVAGE" },
+    { "key": "flood", "severity": "fail", "usValue": "FLOOD" },
+    { "key": "odometer", "severity": "warn", "usValue": "CHECK" },
+    { "key": "airbag", "severity": "unknown", "usValue": "NO DATA" },
+    { "key": "accident", "severity": "pass", "usValue": "NONE" },
+    { "key": "owners", "severity": "pass", "usValue": "1" },
+    { "key": "lien", "severity": "pass", "usValue": "NONE" }
+  ],
+  "summary": { "source": "template", "model": null, "en": "2016 Lexus RX 350 has severe history flags: title (SALVAGE), salvage (SALVAGE), flood (FLOOD)..." },
+  "meta": { "reportId": "rpt_2T2HK31U4G1234567", "orderRef": "VL-...", "generatedAt": "..." }
+}
+```
+
+**LLM summaries** (pending `ANTHROPIC_API_KEY` — Q8)
+| VIN | verdict | summary.source | km | en | post-check |
+|---|---|---|---|---|---|
+| JTDKN3DU4L1234567 | pass | template (pending key) | — | — | — |
+| 2T2HK31U4G1234567 | fail | template (pending key) | — | — | — |
+| 4T1BF3EK0J1234567 | warn | template (pending key) | — | — | — |
 
 ---
 

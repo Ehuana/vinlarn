@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 /* ═══════════════════════════════════════════
    scripts/smoke.mjs — End-to-end HTTP smoke test
-   Usage: node scripts/smoke.mjs http://localhost:8788 --phase 2
+   Usage: node scripts/smoke.mjs http://localhost:8788 --phase 3
    ═══════════════════════════════════════════ */
 
 import assert from "node:assert/strict";
 import { hmacSha256Hex } from "../server/crypto.js";
+import { assertNormalized } from "../server/providers/contract.js";
 
 const args = process.argv.slice(2);
 const baseUrl = (args[0] || "http://localhost:8788").replace(/\/$/, "");
@@ -241,9 +242,7 @@ async function runPhase2() {
     assert.equal(finalPoll.body.data.reportReady, true);
   });
 
-  // Webhook checks (against local .dev.vars KHQR_WEBHOOK_SECRET=dev-webhook-secret)
   const webhookSecret = process.env.KHQR_WEBHOOK_SECRET || "dev-webhook-secret";
-  let whOrder = null;
   await check("Webhook: valid HMAC marks PAID, repeat is idempotent, bad sig/stale/amount rejected", async () => {
     const co = await fetchJson("/api/checkout", {
       method: "POST",
@@ -251,7 +250,7 @@ async function runPhase2() {
       body: JSON.stringify({ vin: "2T2HK31U4G1234567", lang: "en" })
     });
     assert.equal(co.res.status, 201);
-    whOrder = co.body.data;
+    const whOrder = co.body.data;
 
     const nowSec = Math.floor(Date.now() / 1000);
     const badAmountBody = JSON.stringify({
@@ -279,7 +278,6 @@ async function runPhase2() {
       currency: "USD"
     });
 
-    // Bad signature -> 401
     const badSigRes = await fetchJson("/api/webhook/khqr", {
       method: "POST",
       headers: {
@@ -291,7 +289,6 @@ async function runPhase2() {
     });
     assert.equal(badSigRes.res.status, 401);
 
-    // Stale timestamp -> 401
     const staleTs = nowSec - 600;
     const staleSig = await hmacSha256Hex(webhookSecret, `${staleTs}.${goodBody}`);
     const staleRes = await fetchJson("/api/webhook/khqr", {
@@ -305,7 +302,6 @@ async function runPhase2() {
     });
     assert.equal(staleRes.res.status, 401);
 
-    // Valid signature -> 200
     const goodSig = await hmacSha256Hex(webhookSecret, `${nowSec}.${goodBody}`);
     const okRes = await fetchJson("/api/webhook/khqr", {
       method: "POST",
@@ -319,7 +315,6 @@ async function runPhase2() {
     assert.equal(okRes.res.status, 200);
     assert.equal(okRes.body.data.received, true);
 
-    // Repeat same event -> 200 duplicate:true
     const dupRes = await fetchJson("/api/webhook/khqr", {
       method: "POST",
       headers: {
@@ -334,11 +329,83 @@ async function runPhase2() {
   });
 }
 
+async function runPhase3() {
+  const testIp = `198.51.100.${Math.floor(Math.random() * 200) + 10}`;
+  const jsonHdrs = { "content-type": "application/json", "cf-connecting-ip": testIp };
+
+  const fixtures = [
+    { vin: "JTDKN3DU4L1234567", expectedVerdict: "pass" },
+    { vin: "2T2HK31U4G1234567", expectedVerdict: "fail" },
+    { vin: "4T1BF3EK0J1234567", expectedVerdict: "warn" }
+  ];
+
+  let lastOrder = null;
+
+  for (const fx of fixtures) {
+    await check(`Full mock flow for ${fx.vin} -> verdict=${fx.expectedVerdict}`, async () => {
+      const prev = await fetchJson(`/api/preview?vin=${fx.vin}`, { headers: { "cf-connecting-ip": testIp } });
+      assert.equal(prev.res.status, 200);
+
+      const co = await fetchJson("/api/checkout", {
+        method: "POST",
+        headers: jsonHdrs,
+        body: JSON.stringify({ vin: fx.vin, lang: "km" })
+      });
+      assert.equal(co.res.status, 201);
+      const ord = co.body.data;
+      lastOrder = ord;
+
+      const conf = await fetchJson(`/api/dev/confirm/${ord.orderId}`, {
+        method: "POST",
+        headers: { "x-order-token": ord.accessToken }
+      });
+      assert.equal(conf.res.status, 200);
+
+      const st = await fetchJson(`/api/order/${ord.orderId}/status`, {
+        headers: { "x-order-token": ord.accessToken }
+      });
+      assert.equal(st.res.status, 200);
+      assert.equal(st.body.data.status, "FULFILLED");
+      assert.equal(st.body.data.reportReady, true);
+
+      const rep = await fetchJson(`/api/report/${ord.orderId}`, {
+        headers: { "x-order-token": ord.accessToken }
+      });
+      assert.equal(rep.res.status, 200);
+      assert.equal(rep.body.ok, true);
+      assertNormalized(rep.body.data, { requireFlags: true, requireSummary: true, requireMeta: true });
+      assert.equal(rep.body.data.verdict, fx.expectedVerdict);
+      assert.equal(rep.body.data.meta.orderRef, ord.ref);
+    });
+  }
+
+  await check("GET /api/report/:id with wrong token -> 401", async () => {
+    const res = await fetchJson(`/api/report/${lastOrder.orderId}`, {
+      headers: { "x-order-token": "bad-token" }
+    });
+    assert.equal(res.res.status, 401);
+  });
+
+  await check("POST /api/admin/fulfill/:id requires Bearer ADMIN_TOKEN", async () => {
+    const unauth = await fetchJson(`/api/admin/fulfill/${lastOrder.orderId}`, { method: "POST" });
+    assert.equal(unauth.res.status, 401);
+
+    const adminToken = process.env.ADMIN_TOKEN || "dev-admin-token";
+    const ok = await fetchJson(`/api/admin/fulfill/${lastOrder.orderId}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(ok.res.status, 200);
+    assert.equal(ok.body.data.status, "FULFILLED");
+  });
+}
+
 async function main() {
   console.log(`Running smoke tests against ${baseUrl} (up to phase ${targetPhase})...\n`);
   await runPhase0();
   if (targetPhase >= 1) await runPhase1();
   if (targetPhase >= 2) await runPhase2();
+  if (targetPhase >= 3) await runPhase3();
 
   console.log(`\nSummary: ${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);
