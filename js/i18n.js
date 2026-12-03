@@ -1,0 +1,279 @@
+/* ═══════════════════════════════════════════
+   js/i18n.js — bilingual dictionary (km / en)
+   Khmer is the default. Switching is instant,
+   driven by data-i18n / data-i18n-ph attributes.
+   Khmer copy uses real Cambodian car-buyer
+   vocabulary, not literal translations.
+   ═══════════════════════════════════════════ */
+
+export const DICT = {
+  km: {
+    "brand.short": "VIN ឡាន · ឆែកប្រវត្តិរថយន្ត",
+
+    /* ── 1 search ───────────────────────── */
+    "search.eyebrow": "ជំហានទី ១ — ឆែក VIN",
+    "search.title": "ឆែកប្រវត្តិរថយន្តមុននឹងទិញ",
+    "search.subtitle": "វាយ VIN ១៧ ខ្ទង់ ដើម្បីមើលប្រវត្តិពិតពីអាមេរិក។ ប្រើពេលតែប៉ុន្មានវិនាទី។",
+    "search.label": "លេខ VIN (១៧ ខ្ទង់)",
+    "search.placeholder": "ឧ. JTDKN3DU4L1234567",
+    "search.hint": "មាននៅលើកញ្ចក់រថយន្ត ឬលើក្រដាសពន្ធ",
+    "search.button": "ឆែកប្រវត្តិ",
+    "search.examples": "ឧទាហរណ៍សាកល្បង",
+    "search.clearRecent": "លុបបញ្ជី",
+    "search.recent": "រថយន្តដែលបានឆែក",
+
+    "search.err.length": "VIN ត្រូវមាន ១៧ ខ្ទង់ពិតប្រាកដ។",
+    "search.err.chars": "VIN មិនអាចមានអក្សរ I, O ឬ Q ទេ។",
+    "search.err.checkdigit": "លេខត្រួតពិនិត្យ VIN មិនត្រឹមត្រូវ — សូមពិនិត្យម្តងទៀត។",
+    "search.err.unknown": "រកមិនឃើញទិន្នន័យសម្រាប់ VIN នេះទេ។ សូមសាកល្បងឧទាហរណ៍ខាងក្រោម។",
+
+    "trust.1": "ទិន្នន័យពីប្រភពអាមេរិក ដូចជា NMVTIS និងរដ្ឋាភិបាលរដ្ឋ។",
+    "trust.2": "មិនរក្សាទុកព័ត៌មានផ្ទាល់ខ្លួនរបស់អ្នកទេ។",
+    "trust.3": "បង់ប្រាក់តែម្តង មើលរបាយការណ៍បានគ្រប់ពេល។",
+
+    /* ── 2 preview ──────────────────────── */
+    "preview.eyebrow": "ជំហានទី ២ — មើលសង្ខេប",
+    "preview.title": "រថយន្តនេះមានប្រវត្តិអ្វីខ្លះ?",
+    "preview.records": "ចំណុចសំខាន់ក្នុងរបាយការណ៍",
+    "preview.lockedHint": "មិនទាន់បើក — បង់ប្រាក់ដើម្បីមើលលម្អិត",
+    "preview.priceLabel": "តម្លៃរបាយការណ៍",
+    "preview.oneTime": "បង់តែម្តង",
+    "preview.findings": "ចំណុច",
+    "preview.pay": "បង់ប្រាក់ ដើម្បីបើករបាយការណ៍",
+    "preview.paymentNote": "ទូទាត់តាម KHQR — គ្រប់ធនាគារកម្ពុជា",
+    "preview.back": "ត្រឡប់ទៅវិញ",
+    "preview.include.1": "ប្រវត្តិចំណងជើង និងស្ថានភាពផ្លូវច្បាប់",
+    "preview.include.2": "ការបុកធ្ងន់ / Salvage / លិចទឹក",
+    "preview.include.3": "ប្រវត្តិគីឡូម៉ែត្រ និងការកែគីឡូ",
+    "preview.include.4": "ឈុតរូបថតពីការដេញថ្លៃ ប្រសិនបើមាន",
+
+    /* ── 3 checkout ─────────────────────── */
+    "checkout.eyebrow": "ជំហានទី ៣ — ទូទាត់ប្រាក់",
+    "checkout.title": "ស្កេនដើម្បីបើករបាយការណ៍",
+    "checkout.ref": "លេខយោង",
+    "checkout.expires": "ផុតកំណត់ក្នុង",
+    "checkout.scan": "បើកកម្មវិធីធនាគាររបស់អ្នក រួចស្កេនកូដនេះ។ របាយការណ៍នឹងបើកភ្លាម។",
+    "checkout.paid": "ខ្ញុំបានបង់ប្រាក់ហើយ",
+    "checkout.cancel": "ត្រឡប់ទៅវិញ",
+    "checkout.demo": "គំរូពិសោធន៍ — គ្មានការទូទាត់ពិតប្រាកដ",
+
+    /* ── 4 report ──────────────────────── */
+    "report.eyebrow": "ជំហានទី ៤ — របាយការណ៍",
+    "report.title": "របាយការណ៍ប្រវត្តិរថយន្ត",
+    "report.section.verdict": "សេចក្តីសន្និដ្ឋាន",
+    "report.section.flags": "ចំណុចសំខាន់ៗ",
+    "report.section.title": "ប្រវត្តិចំណងជើង",
+    "report.section.odometer": "ប្រវត្តិគីឡូម៉ែត្រ",
+    "report.section.auction": "ការដេញថ្លៃ",
+    "report.section.summary": "សេចក្តីសង្ខេប",
+    "report.section.meta": "ព័ត៌មានរបាយការណ៍",
+    "report.newSearch": "ឆែក VIN មួយទៀត",
+    "report.print": "រក្សាទុក / ព្រីន",
+
+    "report.verdict.pass": "ឡានមូល — គ្មានបញ្ហាធ្ងន់ធ្ងរ",
+    "report.verdict.fail": "បុកធ្ងន់ / Salvage — មិនគួរទិញ",
+    "report.verdict.warn": "មានចំណុចត្រូវប្រុងប្រយ័ត្ន",
+
+    "report.meta.vin": "VIN",
+    "report.meta.source": "ប្រភពទិន្នន័យ",
+    "report.meta.generated": "បង្កើតនៅ",
+    "report.meta.ref": "លេខយោង",
+    "report.meta.lang": "ភាសារបាយការណ៍",
+
+    "flag.clear": "គ្មានកំណត់ត្រា",
+
+    "flag.title": "ប្រវត្តិចំណងជើង",
+    "flag.salvage": "ប្រវត្តិ Salvage",
+    "flag.flood": "ប្រវត្តិលិចទឹក",
+    "flag.odometer": "ប្រវត្តិគីឡូម៉ែត្រ",
+    "flag.owners": "ចំនួនម្ចាស់",
+    "flag.lien": "ឥណទានជាប់",
+
+    "auction.condition": "ស្ថានភាព",
+    "auction.lastSale": "ថ្លៃលក់ចុងក្រោយ",
+    "auction.photos": "ចំនួនរូបថត",
+    "auction.saleDate": "កាលបរិច្ឆេទលក់",
+
+    "table.date": "កាលបរិច្ឆេទ",
+    "table.state": "រដ្ឋ",
+    "table.event": "កំណត់ត្រា",
+    "table.brand": "ស្លាក",
+    "table.odometer": "ម៉ាយ",
+
+    /* vehicle spec labels */
+    "spec.year": "ឆ្នាំ",
+    "spec.make": "ម៉ាក",
+    "spec.model": "ម៉ូដែល",
+    "spec.body": "ប្រភេទ",
+    "spec.engine": "ម៉ាស៊ីន",
+    "spec.drive": "ការបញ្ជូនកម្លាំង",
+    "spec.origin": "ប្រភព",
+    "spec.mileage": "គីឡូម៉ែត្រ",
+
+    /* odometer */
+    "odo.date": "កាលបរិច្ឆេទ",
+    "odo.miles": "ម៉ាយ",
+
+    "footer.note": "VinLarn គឺជាគំរូពិសោធន៍។ ទិន្នន័យទាំងអស់ជាទិន្នន័យសាកល្បង។"
+  },
+
+  en: {
+    "brand.short": "US vehicle history checks",
+
+    /* ── 1 search ───────────────────────── */
+    "search.eyebrow": "Step 1 of 4 — VIN lookup",
+    "search.title": "Check the history before you buy",
+    "search.subtitle": "Enter the 17-character VIN to pull the real US history. Takes a few seconds.",
+    "search.label": "VIN (17 characters)",
+    "search.placeholder": "e.g. JTDKN3DU4L1234567",
+    "search.hint": "On the windshield or the import tax paper",
+    "search.button": "Check history",
+    "search.examples": "Try an example",
+    "search.clearRecent": "Clear",
+    "search.recent": "Vehicles you checked",
+
+    "search.err.length": "A VIN must be exactly 17 characters.",
+    "search.err.chars": "A VIN cannot contain the letters I, O or Q.",
+    "search.err.checkdigit": "This VIN's check digit doesn't validate — please re-check it.",
+    "search.err.unknown": "No data found for this VIN. Try one of the examples below.",
+
+    "trust.1": "Sourced from US records such as NMVTIS and state agencies.",
+    "trust.2": "We don't store your personal information.",
+    "trust.3": "Pay once, keep access to the report.",
+
+    /* ── 2 preview ──────────────────────── */
+    "preview.eyebrow": "Step 2 of 4 — Preview",
+    "preview.title": "What does this car's history show?",
+    "preview.records": "What's in the report",
+    "preview.lockedHint": "Locked — pay to see the details",
+    "preview.priceLabel": "Report price",
+    "preview.oneTime": "One-time",
+    "preview.findings": "findings",
+    "preview.pay": "Pay to unlock the report",
+    "preview.paymentNote": "Pay by KHQR — any Cambodian bank",
+    "preview.back": "Go back",
+    "preview.include.1": "Title history and legal status",
+    "preview.include.2": "Major collision / salvage / flood",
+    "preview.include.3": "Mileage history and rollback checks",
+    "preview.include.4": "Auction photo set, where available",
+
+    /* ── 3 checkout ─────────────────────── */
+    "checkout.eyebrow": "Step 3 of 4 — Payment",
+    "checkout.title": "Scan to unlock the report",
+    "checkout.ref": "Reference",
+    "checkout.expires": "Expires in",
+    "checkout.scan": "Open your banking app and scan this code. The report unlocks right away.",
+    "checkout.paid": "I've paid",
+    "checkout.cancel": "Go back",
+    "checkout.demo": "Prototype — no real payment is taken",
+
+    /* ── 4 report ──────────────────────── */
+    "report.eyebrow": "Step 4 of 4 — Report",
+    "report.title": "Vehicle history report",
+    "report.section.verdict": "Verdict",
+    "report.section.flags": "Key findings",
+    "report.section.title": "Title history",
+    "report.section.odometer": "Odometer history",
+    "report.section.auction": "Auction",
+    "report.section.summary": "Summary",
+    "report.section.meta": "Report details",
+    "report.newSearch": "Check another VIN",
+    "report.print": "Save / print",
+
+    "report.verdict.pass": "Clean car — no serious issues",
+    "report.verdict.fail": "Major collision / salvage — do not buy",
+    "report.verdict.warn": "Points to watch before buying",
+
+    "report.meta.vin": "VIN",
+    "report.meta.source": "Data source",
+    "report.meta.generated": "Generated",
+    "report.meta.ref": "Reference",
+    "report.meta.lang": "Report language",
+
+    "flag.clear": "No records",
+
+    "flag.title": "Title history",
+    "flag.salvage": "Salvage history",
+    "flag.flood": "Flood history",
+    "flag.odometer": "Odometer history",
+    "flag.owners": "Owner count",
+    "flag.lien": "Lien status",
+
+    "auction.condition": "Condition",
+    "auction.lastSale": "Last sale",
+    "auction.photos": "Photos",
+    "auction.saleDate": "Sale date",
+
+    "table.date": "Date",
+    "table.state": "State",
+    "table.event": "Event",
+    "table.brand": "Brand",
+    "table.odometer": "Odometer",
+
+    "spec.year": "Year",
+    "spec.make": "Make",
+    "spec.model": "Model",
+    "spec.body": "Body",
+    "spec.engine": "Engine",
+    "spec.drive": "Drive",
+    "spec.origin": "Origin",
+    "spec.mileage": "Mileage",
+
+    "odo.date": "Date",
+    "odo.miles": "Miles",
+
+    "footer.note": "VinLarn is a prototype. All data shown is sample data."
+  }
+};
+
+const LS_KEY = "vinlarn.lang";
+
+export function getLang() {
+  const saved = localStorage.getItem(LS_KEY);
+  return saved === "en" || saved === "km" ? saved : "km";
+}
+
+export function setLang(lang) {
+  if (lang !== "km" && lang !== "en") return;
+  localStorage.setItem(LS_KEY, lang);
+  document.documentElement.setAttribute("lang", lang);
+  document.documentElement.setAttribute("data-lang", lang);
+  apply();
+  document.dispatchEvent(new CustomEvent("vinlarn:langchange", { detail: { lang } }));
+}
+
+export function t(key, lang = getLang()) {
+  const table = DICT[lang] || DICT.km;
+  return table[key] ?? DICT.km[key] ?? key;
+}
+
+export function apply(lang = getLang()) {
+  document.querySelectorAll("[data-i18n]").forEach((el) => {
+    const key = el.getAttribute("data-i18n");
+    const val = t(key, lang);
+    if (val !== key) el.textContent = val;
+  });
+
+  document.querySelectorAll("[data-i18n-ph]").forEach((el) => {
+    const key = el.getAttribute("data-i18n-ph");
+    const val = t(key, lang);
+    if (val !== key) el.setAttribute("placeholder", val);
+  });
+
+  document.querySelectorAll("[data-lang-btn]").forEach((btn) => {
+    const active = btn.getAttribute("data-lang-btn") === lang;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+}
+
+export function initI18n() {
+  const lang = getLang();
+  document.documentElement.setAttribute("lang", lang);
+  document.documentElement.setAttribute("data-lang", lang);
+  apply(lang);
+
+  document.querySelectorAll("[data-lang-btn]").forEach((btn) => {
+    btn.addEventListener("click", () => setLang(btn.getAttribute("data-lang-btn")));
+  });
+}
